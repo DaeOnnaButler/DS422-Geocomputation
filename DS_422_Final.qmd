@@ -1,0 +1,3846 @@
+---
+title: "Spatial and Temporal Patterns of Substance Use Among Pregnant Treatment Admissions in the United States"
+subtitle: "A Geospatial Analysis of Treatment Admissions from 2015–2024"
+author: "Dae'Onna Butler"
+date: today
+lang: en
+format:
+  html:
+    theme: cosmo
+    toc: true
+    toc-depth: 3
+    toc-location: left
+    number-sections: true
+    code-fold: true
+    code-summary: "Show R Code"
+    code-tools: true
+    embed-resources: false
+    fig-width: 10
+    fig-height: 6
+    fig-align: center
+    smooth-scroll: true
+    df-print: paged
+execute:
+  echo: true
+  warning: false
+  message: false
+---
+
+```{r}
+#| label: setup
+#| include: false
+
+library(tidyverse)
+library(sf)
+library(tigris)
+library(leaflet)
+library(viridis)
+library(scales)
+library(knitr)
+library(DT)
+library(plotly)
+library(patchwork)
+
+options(tigris_use_cache = TRUE)
+options(scipen = 999)
+
+# Load previously prepared analytical results
+
+# Locate saved analytical results
+
+possible_paths <- c(
+  "final_project/data/analysis_results.rds",
+  "data/analysis_results.rds"
+)
+
+available_paths <- possible_paths[
+  file.exists(possible_paths)
+]
+
+if (length(available_paths) == 0) {
+  stop("Unable to locate analysis_results.rds")
+}
+
+data_path <- available_paths[1]
+
+saved_results <- readRDS(data_path)
+
+list2env(
+  saved_results,
+  envir = knitr::knit_global()
+)
+
+# Define visualization colors
+
+substance_colors <- c(
+  "Opioids" = "#9B3448",
+  "Other stimulants" = "#E69F00",
+  "Cannabis" = "#39866C",
+  "Alcohol" = "#4477AA",
+  "Cocaine" = "#8866AA",
+  "Sedatives" = "#CC79A7",
+  "Hallucinogens" = "#56B4E9",
+  "Other substances" = "#A67C52",
+  "Unknown" = "#9CA3AF",
+  "None" = "#D9D9D9"
+)
+
+coverage_colors <- c(
+  "All available jurisdictions" = "#9B3448",
+  "Consistent jurisdictions" = "#4477AA"
+)
+
+major_categories <- c(
+  "Opioids",
+  "Other stimulants",
+  "Cannabis",
+  "Alcohol",
+  "Cocaine"
+)
+
+theme_research <- theme_minimal(
+  base_size = 12
+) +
+  theme(
+    plot.title = element_text(
+      size = 18,
+      face = "bold",
+      color = "#243447"
+    ),
+    plot.subtitle = element_text(
+      size = 11,
+      color = "#555555"
+    ),
+    plot.caption = element_text(
+      size = 9,
+      color = "#666666"
+    ),
+    axis.title = element_text(
+      face = "bold"
+    ),
+    panel.grid.minor = element_blank(),
+    legend.position = "bottom",
+    legend.title = element_blank(),
+    strip.text = element_text(
+      face = "bold"
+    ),
+    plot.margin = margin(15, 15, 15, 15)
+  )
+
+theme_set(theme_research)
+
+total_pregnant_admissions <- annual_trends %>%
+  filter(
+    coverage == "All available jurisdictions"
+  ) %>%
+  summarise(total = sum(admissions)) %>%
+  pull(total)
+
+total_valid_primary <- sum(
+  valid_primary_summary$admissions
+)
+
+total_jurisdictions <- nrow(state_lookup)
+
+total_consistent <- nrow(consistent_states)
+```
+
+# Abstract
+
+Substance use during pregnancy is a complex public health concern that can have implications for both maternal and infant health. Understanding how reported substance use patterns differ geographically and change over time may provide insight into the distribution of treatment needs across the United States.
+
+This project examines spatial and temporal patterns of reported substance use among pregnant individuals admitted to substance use treatment between 2015 and 2024. Public-use data from the Substance Abuse and Mental Health Services Administration's Treatment Episode Data Set for Admissions (TEDS-A) were combined with geographic boundaries obtained from the United States Census Bureau.
+
+The analytical dataset included `r scales::comma(total_pregnant_admissions)` treatment admissions with an verified pregnancy status. Geographic analysis considered `r total_jurisdictions` jurisdictions, including the 50 states, the District of Columbia (D.C.), and Puerto Rico (P.R.).
+
+The methodology used exploratory data analysis, spatial attribute joins, choropleth mapping, percentage-point comparisons, regional analysis, and interactive geographic visualizations. A sensitivity analysis was also conducted using jurisdictions consistently represented throughout the study period.
+
+Results show that opioids remained the most frequently reported primary substance category across the overall study period. However, the relative distribution of primary substances changed over time, with increases in other stimulants and alcohol and decreases in opioids and cannabis nationally among admissions with an identified primary substance. Regional differences were also looked into, particularly within the Western United States.
+
+Differences in geographic reporting coverage and substance reporting completeness were some important limitations. These findings describe patterns among recorded treatment admissions rather than the prevalence of substance use among all pregnant individuals.
+
+# Introduction
+
+Substance use during pregnancy remains an important public health concern in the United States. Its implications extend beyond the individual and may affect maternal health, fetal development, infant health, and access to healthcare services. Although substance use can occur across different populations and geographic locations, the types of substances reported and the availability of treatment services may vary.
+
+Understanding these geographic differences is important because national summaries may not fully capture patterns occurring at the state or regional level. Certain substance categories may be more frequently reported in one region than another, while changes over time may show differences in treatment availability, reporting practices, public health policies, or the populations accessing treatment.
+
+Geospatial analysis allowed me to examine these patterns beyond traditional descriptive statistics. By connecting treatment admission records to geographic boundaries, it becomes possible to visualize how reported substance use differs across jurisdictions and identify changes in the distribution of primary substances over time.
+
+This project focuses specifically on pregnant individuals admitted to substance use treatment. Rather than attempting to estimate substance use prevalence among the general pregnant population, the analysis examines the characteristics of recorded treatment admissions and how their geographic distribution has changed between 2015 and 2024.
+
+## Research Question
+
+How have reported substance use patterns among pregnant individuals admitted to substance use treatment changed across the United States from 2015 to 2024, and what spatial trends can be identified at the state level?
+
+## Research Objectives
+
+The primary objectives of this research are to:
+
+1. Examine annual changes in recorded pregnant substance use treatment admissions between 2015 and 2024.
+
+2. Identify the most frequently reported primary substance categories across geographic jurisdictions.
+
+3. Evaluate changes in the geographic distribution of reported primary substances over time.
+
+4. Compare substance use treatment admission patterns across the four major United States Census regions.
+
+5. Examine reported multiple-substance patterns and changes in reporting completeness.
+
+6. Evaluate whether observed trends remain consistent when restricting the analysis to jurisdictions represented throughout the entire study period.
+
+# Data Sources
+
+## Treatment Episode Data Set for Admissions
+
+The primary dataset used in this project was the Treatment Episode Data Set for Admissions (TEDS-A), maintained by the Substance Abuse and Mental Health Services Administration (SAMHSA).
+
+TEDS-A contains information on admissions to substance use treatment services reported through participating state and jurisdictional administrative systems. The dataset includes demographic characteristics, geographic identifiers, pregnancy status, and information regarding primary, secondary, and tertiary substances reported at admission.
+
+Two public-use datasets were utilized in this analysis.
+
+```{r}
+#| label: tbl-datasets
+#| tbl-cap: "Primary datasets used in the analysis."
+
+dataset_overview <- tibble(
+  Dataset = c(
+    "TEDS-A 2006–2023",
+    "TEDS-A 2024",
+    "U.S. Census Cartographic Boundaries"
+  ),
+  Source = c(
+    "SAMHSA",
+    "SAMHSA",
+    "U.S. Census Bureau"
+  ),
+  Format = c(
+    "RData",
+    "RData",
+    "Simple Features (sf)"
+  ),
+  Purpose = c(
+    "Historical treatment admission records",
+    "Most recent treatment admission records",
+    "Geographic boundaries for spatial analysis"
+  )
+)
+
+knitr::kable(dataset_overview)
+```
+
+Although the historical dataset contained records beginning in 2006, this analysis was limited to admissions occurring between 2015 and 2024 to establish a consistent ten-year period.
+
+The unit of observation is a treatment admission rather than a unique individual. Therefore, an individual who entered treatment multiple times may be represented by more than one admission record.
+
+Dataset access:
+
+- [SAMHSA Treatment Episode Data Set](https://www.samhsa.gov/data/data-we-collect/teds-treatment-episode-data-set)
+- [SAMHSA Data](https://www.samhsa.gov/data/)
+
+## Geographic Boundaries
+
+Geographic boundary data were obtained from the United States Census Bureau using the `tigris` package in R.
+
+The 2024 cartographic boundary dataset was used to establish a common geographic framework for comparing treatment admission patterns across the study period.
+
+The geographic dataset includes the 50 states, the District of Columbia, and Puerto Rico. Other United States territories were excluded from the geographic framework used in this analysis.
+
+```{r}
+#| label: fig-study-area
+#| fig-cap: "Geographic jurisdictions included in the study framework."
+#| fig-width: 11
+#| fig-height: 7
+
+us_states_shifted <- us_states_clean %>%
+  tigris::shift_geometry(
+    position = "below",
+    preserve_area = FALSE
+  )
+
+ggplot(us_states_shifted) +
+  geom_sf(
+    fill = "#A8C5DA",
+    color = "white",
+    linewidth = 0.3
+  ) +
+  labs(
+    title = "United States Geographic Study Area",
+    subtitle = "50 states, District of Columbia, and Puerto Rico",
+    caption = "Source: U.S. Census Bureau, 2024"
+  ) +
+  theme_void(base_size = 12) +
+  theme(
+    plot.title = element_text(
+      size = 18,
+      face = "bold"
+    ),
+    plot.subtitle = element_text(
+      size = 11
+    ),
+    plot.caption = element_text(
+      size = 9
+    )
+  )
+```
+
+Geographic boundaries were joined to treatment admission summaries using state Federal Information Processing Standards (FIPS) codes.
+
+The shifted geographic representation was used for static visualization purposes only. Original geographic coordinates were retained for interactive mapping.
+
+Dataset access:
+
+- [U.S. Census Bureau Cartographic Boundary Files](https://www.census.gov/geographies/mapping-files/time-series/geo/cartographic-boundary.html)
+
+# Methodology
+
+## Data Preparation and Cleaning
+
+The historical and 2024 TEDS-A datasets were initially examined to determine whether their variable names, data types, and coding structures were compatible.
+
+The historical dataset contained approximately 32.9 million admission records, while the 2024 dataset contained approximately 1.58 million admission records.
+
+Records were restricted to the study period and filtered to include admissions with an verified pregnancy status. Relevant variables were selected before combining the historical and recent datasets to reduce computational requirements.
+
+```{r}
+#| label: tbl-variables
+#| tbl-cap: "Selected variables used during data preparation."
+
+variable_dictionary <- tibble(
+  Variable = c(
+    "ADMYR",
+    "CASEID",
+    "STFIPS",
+    "PREG",
+    "SEX",
+    "AGE",
+    "RACE",
+    "ETHNIC",
+    "SUB1",
+    "SUB2",
+    "SUB3",
+    "REGION",
+    "DIVISION"
+  ),
+  Description = c(
+    "Admission year",
+    "Admission record identifier",
+    "State FIPS code",
+    "Pregnancy status",
+    "Recorded sex",
+    "Age category",
+    "Race category",
+    "Ethnicity category",
+    "Primary reported substance",
+    "Secondary reported substance",
+    "Tertiary reported substance",
+    "Geographic region",
+    "Geographic division"
+  )
+)
+
+knitr::kable(variable_dictionary)
+```
+
+The final analytical dataset consisted of `r scales::comma(total_pregnant_admissions)` admissions with an verified pregnancy status.
+
+Seven historical admissions contained an verified pregnancy status but an unknown recorded sex. These records were retained because pregnancy status was the primary inclusion criterion. However, they were excluded from calculations specifically examining pregnancy reporting completeness among admissions recorded as female.
+
+## Substance Classification
+
+Individual substance codes were grouped into broader substance categories to facilitate geographic and temporal comparisons.
+
+The classification used in the analysis included opioids, other stimulants, cannabis, alcohol, cocaine, sedatives, hallucinogens, and other substances.
+
+Cocaine was maintained as a separate analytical category from other stimulants to allow for more detailed comparisons of regional patterns.
+
+Records without an identified primary substance were retained in overall admission totals and reporting quality assessments but excluded from calculations describing the relative distribution of identified primary substance categories.
+
+```{r}
+#| label: tbl-substance-classification
+#| tbl-cap: "Analytical substance classification."
+
+classification_table <- tibble(
+  Category = c(
+    "Opioids",
+    "Other stimulants",
+    "Cannabis",
+    "Alcohol",
+    "Cocaine",
+    "Sedatives",
+    "Hallucinogens",
+    "Other substances"
+  ),
+  Examples = c(
+    "Heroin, nonprescription methadone, other opioids",
+    "Methamphetamine, amphetamines, other stimulants",
+    "Marijuana and hashish",
+    "Alcohol",
+    "Cocaine and crack cocaine",
+    "Benzodiazepines, barbiturates, other sedatives",
+    "PCP and other hallucinogens",
+    "Inhalants, over-the-counter drugs, other drugs"
+  )
+)
+
+knitr::kable(classification_table)
+```
+
+## Multiple-Substance Classification
+
+The primary, secondary, and tertiary substance variables were examined to identify admissions with multiple reported substances.
+
+Admissions were classified into four groups:
+
+- Multiple substances reported
+- Single substance reported
+- Unknown or incomplete substance information
+- No substance reported
+
+The substance fields were also evaluated for repeated valid substance codes. No repeated valid codes were identified within the same admission across the three substance fields.
+
+This classification represents substances documented within a treatment admission and does not establish whether the substances were consumed simultaneously.
+
+## Geographic Data Integration
+
+State-level treatment admission summaries were joined to the geographic boundary dataset using FIPS codes.
+
+A complete geographic framework was established for all 52 jurisdictions across the ten-year study period. Jurisdictions without available records were distinguished from jurisdictions with recorded admissions.
+
+This distinction was necessary because an absence of records does not indicate an absence of substance use or treatment need.
+
+## Geocomputation Techniques
+
+Several geocomputation techniques were applied throughout the analysis.
+
+### Spatial Attribute Joins
+
+Spatial attribute joins were used to connect nonspatial treatment admission summaries to geographic polygon boundaries through shared FIPS identifiers.
+
+### Choropleth Mapping
+
+Choropleth maps were used to visualize the geographic distribution of primary substance categories, changes in substance composition, and differences in reporting completeness.
+
+Categorical choropleth maps were used to identify the leading primary substance category within each jurisdiction. Continuous choropleth maps were used to represent percentage-point changes and reporting quality.
+
+### Temporal Change Analysis
+
+Changes in primary substance composition were calculated by comparing the percentage of admissions associated with each substance category in 2015 and 2024.
+
+The proportion associated with a substance category was calculated as:
+
+$$
+P_{s,t} =
+\frac{N_{s,t}}{N_{valid,t}} \times 100
+$$
+
+Where:
+
+- $P_{s,t}$ represents the percentage associated with substance category $s$ in year $t$.
+- $N_{s,t}$ represents the number of admissions with the identified primary substance category.
+- $N_{valid,t}$ represents the total number of admissions with an identified primary substance.
+
+Percentage-point change was calculated as:
+
+$$
+\Delta P_s = P_{s,2024} - P_{s,2015}
+$$
+
+Positive values indicate an increase in the relative share of a substance category, while negative values indicate a decrease.
+
+These changes describe the composition of treatment admissions rather than changes in population-level substance use prevalence.
+
+### Regional Analysis
+
+Jurisdictions were grouped into the four major United States Census regions: Northeast, Midwest, South, and West.
+
+Puerto Rico was considered separately because it is not included within the four standard Census regions.
+
+Regional comparisons were conducted to examine whether national trends were consistent across different geographic areas.
+
+### Sensitivity Analysis
+
+Geographic reporting coverage varied throughout the study period. To evaluate the influence of these differences, a sensitivity analysis was conducted using the `r total_consistent` jurisdictions represented in all ten study years.
+
+Results from consistently represented jurisdictions were compared with results from all available jurisdictions.
+
+Consistent geographic representation does not necessarily indicate complete substance reporting. Therefore, substance reporting completeness was examined separately.
+
+### Interactive Geographic Visualization
+
+Interactive maps were developed using the `leaflet` package. These visualizations allow users to explore geographic differences and compare leading substance categories across individual study years.
+
+Interactive graphs and searchable tables were also developed using `plotly` and `DT` to support further exploration of the analytical results.
+
+# Exploratory Data Analysis
+
+## Analytical Dataset Overview
+
+```{r}
+#| label: tbl-analysis-overview
+#| tbl-cap: "Overview of the final analytical dataset."
+
+analysis_overview <- tibble(
+  Measure = c(
+    "Study period",
+    "Years analyzed",
+    "Pregnant treatment admissions",
+    "Admissions with an identified primary substance",
+    "Geographic jurisdictions considered",
+    "Consistently represented jurisdictions"
+  ),
+  Value = c(
+    "2015–2024",
+    "10",
+    scales::comma(total_pregnant_admissions),
+    scales::comma(total_valid_primary),
+    as.character(total_jurisdictions),
+    as.character(total_consistent)
+  )
+)
+
+knitr::kable(analysis_overview)
+```
+
+The final dataset provides a ten-year overview of reported substance use treatment admissions among individuals with an verified pregnancy status.
+
+Although the geographic framework includes 52 jurisdictions, reporting availability differed across individual study years. A total of 46 jurisdictions were represented throughout the entire study period.
+
+## Annual Treatment Admission Trends
+
+To establish an understanding of how recorded treatment admissions changed throughout the study period, annual admission totals were examined across all available jurisdictions and consistently represented jurisdictions.
+
+```{r}
+#| label: fig-annual-admissions
+#| fig-cap: "Annual pregnant treatment admissions across all available and consistently represented jurisdictions, 2015–2024."
+#| fig-width: 11
+#| fig-height: 6
+
+ggplot(
+  annual_trends,
+  aes(
+    x = ADMYR,
+    y = admissions,
+    color = coverage,
+    group = coverage
+  )
+) +
+  geom_line(linewidth = 1.2) +
+  geom_point(size = 3) +
+  scale_color_manual(
+    values = coverage_colors
+  ) +
+  scale_x_continuous(
+    breaks = 2015:2024
+  ) +
+  scale_y_continuous(
+    labels = scales::comma
+  ) +
+  labs(
+    title = "Annual Pregnant Treatment Admissions",
+    subtitle = "Comparison of geographic reporting coverage",
+    x = "Admission Year",
+    y = "Recorded Admissions",
+    caption = "Source: SAMHSA TEDS-A, 2015–2024"
+  ) +
+  theme_research
+```
+
+Recorded treatment admissions increased between 2015 and 2017, reaching a peak of 24,652 admissions in 2017. Following this peak, admissions gradually declined, with a more noticeable reduction occurring between 2019 and 2020.
+
+The lowest annual admission total was recorded in 2022, with 13,390 admissions. This was followed by an increase to 20,862 admissions in 2023 and a slight decrease to 19,384 admissions in 2024.
+
+Although the timing of the decline overlaps with the COVID-19 pandemic, the available data do not establish whether the pandemic directly caused these changes. Differences in treatment accessibility, geographic reporting coverage, and administrative practices may have also contributed to the observed patterns.
+
+The consistently represented jurisdictions followed a similar overall trend, suggesting that changes in geographic coverage alone do not fully explain the variation in annual admission totals.
+
+## Overall Primary Substance Distribution
+
+The distribution of primary substances was examined to identify which substances were most frequently reported among pregnant treatment admissions throughout the study period.
+
+```{r}
+#| label: fig-primary-substances
+#| fig-cap: "Distribution of individually reported primary substances across the study period."
+#| fig-width: 11
+#| fig-height: 9
+
+primary_plot_data <- primary_summary %>%
+  mutate(
+    primary_substance = forcats::fct_reorder(
+      primary_substance,
+      admissions
+    )
+  )
+
+ggplot(
+  primary_plot_data,
+  aes(
+    x = admissions,
+    y = primary_substance
+  )
+) +
+  geom_col(
+    fill = "#4477AA",
+    width = 0.75
+  ) +
+  geom_text(
+    aes(
+      label = scales::comma(admissions)
+    ),
+    hjust = -0.1,
+    size = 3.3
+  ) +
+  scale_x_continuous(
+    labels = scales::comma,
+    expand = expansion(
+      mult = c(0, 0.18)
+    )
+  ) +
+  labs(
+    title = "Reported Primary Substances",
+    subtitle = "Pregnant treatment admissions, 2015–2024",
+    x = "Number of Admissions",
+    y = NULL,
+    caption = "Source: SAMHSA TEDS-A, 2015–2024"
+  ) +
+  theme_research
+```
+
+Heroin was the most frequently reported individual primary substance, accounting for 50,039 admissions. Methamphetamine or speed was the second most frequently reported substance, with 38,159 admissions.
+
+Marijuana and hashish, other opioids and synthetics, and alcohol were also frequently reported throughout the study period.
+
+However, examining individual substances alone may make broader geographic comparisons more difficult. Therefore, substances were grouped into analytical categories for the remaining portions of the analysis.
+
+## Primary Substance Categories
+
+The following analysis excludes admissions without an identified primary substance. This allows the relative distribution of identified substance categories to be compared using a consistent denominator.
+
+```{r}
+#| label: fig-primary-categories
+#| fig-cap: "Relative distribution of identified primary substance categories."
+#| fig-width: 11
+#| fig-height: 6
+
+ggplot(
+  valid_primary_summary,
+  aes(
+    x = percentage,
+    y = forcats::fct_reorder(
+      primary_category,
+      percentage
+    ),
+    fill = primary_category
+  )
+) +
+  geom_col(
+    width = 0.7,
+    show.legend = FALSE
+  ) +
+  geom_text(
+    aes(
+      label = sprintf("%.1f%%", percentage)
+    ),
+    hjust = -0.15,
+    size = 3.8
+  ) +
+  scale_fill_manual(
+    values = substance_colors
+  ) +
+  scale_x_continuous(
+    labels = scales::label_percent(
+      scale = 1
+    ),
+    expand = expansion(
+      mult = c(0, 0.18)
+    )
+  ) +
+  labs(
+    title = "Distribution of Primary Substance Categories",
+    subtitle = "Admissions with an identified primary substance",
+    x = "Percentage of Valid Primary Substance Admissions",
+    y = NULL,
+    caption = "Source: SAMHSA TEDS-A, 2015–2024"
+  ) +
+  theme_research
+```
+
+Among the 175,617 admissions with an identified primary substance, opioids accounted for approximately 43.1% of admissions, making them the largest substance category throughout the overall study period.
+
+Other stimulants accounted for approximately 22.7%, followed by cannabis at 14.5%, alcohol at 12.0%, and cocaine at 5.6%.
+
+Although opioids represented the largest overall category, these aggregated percentages do not necessarily reflect the distribution of substances within individual years or geographic jurisdictions.
+
+## Temporal Changes in Primary Substance Composition
+
+Annual substance category percentages were calculated to examine how the composition of reported primary substances changed throughout the study period.
+
+```{r}
+#| label: fig-annual-substance-trends
+#| fig-cap: "Annual trends in the five most frequently reported primary substance categories."
+#| fig-width: 12
+#| fig-height: 7
+
+annual_major_substances <- annual_substances %>%
+  filter(
+    primary_category %in% major_categories
+  )
+
+ggplot(
+  annual_major_substances,
+  aes(
+    x = ADMYR,
+    y = percentage,
+    color = primary_category,
+    group = primary_category
+  )
+) +
+  geom_line(linewidth = 1.2) +
+  geom_point(size = 2.8) +
+  scale_color_manual(
+    values = substance_colors
+  ) +
+  scale_x_continuous(
+    breaks = 2015:2024
+  ) +
+  scale_y_continuous(
+    labels = scales::label_percent(
+      scale = 1
+    )
+  ) +
+  labs(
+    title = "Changing Patterns of Primary Substance Use",
+    subtitle = "Five leading substance categories, 2015–2024",
+    x = "Admission Year",
+    y = "Percentage of Valid Primary Substance Admissions",
+    caption = "Source: SAMHSA TEDS-A, 2015–2024"
+  ) +
+  theme_research
+```
+
+The annual distribution of primary substances demonstrates that the composition of treatment admissions changed throughout the ten-year study period.
+
+While opioids remained an important component of recorded treatment admissions, their relative share decreased between 2015 and 2024. Other stimulants and alcohol accounted for an increasing proportion of admissions over the same period.
+
+Cannabis also experienced an overall decline in its relative share, while cocaine demonstrated a smaller increase.
+
+These findings suggest that the types of substances reported among pregnant individuals entering treatment have shifted over time. However, changes in reporting completeness must also be considered when interpreting these trends.
+
+## Annual Substance Composition
+
+A stacked proportional bar chart was developed to examine the relative contribution of all eight identified substance categories within each year.
+
+```{r}
+#| label: fig-substance-composition
+#| fig-cap: "Annual composition of identified primary substance categories."
+#| fig-width: 12
+#| fig-height: 7
+
+ggplot(
+  annual_substances,
+  aes(
+    x = factor(ADMYR),
+    y = proportion,
+    fill = primary_category
+  )
+) +
+  geom_col(
+    width = 0.8,
+    color = "white",
+    linewidth = 0.15
+  ) +
+  scale_fill_manual(
+    values = substance_colors
+  ) +
+  scale_y_continuous(
+    labels = scales::label_percent(),
+    breaks = seq(0, 1, 0.2)
+  ) +
+  labs(
+    title = "Annual Primary Substance Composition",
+    subtitle = "Relative distribution of identified substances",
+    x = "Admission Year",
+    y = "Percentage of Valid Admissions",
+    caption = "Source: SAMHSA TEDS-A, 2015–2024"
+  ) +
+  guides(
+    fill = guide_legend(nrow = 2)
+  ) +
+  theme_research
+```
+
+Unlike annual admission totals, the proportional composition of substances provides an opportunity to compare years with different numbers of recorded admissions.
+
+Each bar represents the distribution of identified primary substances within a particular year. Consequently, an increase in the relative share of a substance does not necessarily indicate an increase in its absolute number of admissions.
+
+This distinction is particularly important when comparing years with substantial differences in treatment admission totals.
+
+## Percentage-Point Changes Between 2015 and 2024
+
+To quantify the overall changes observed throughout the study period, the percentage associated with each primary substance category in 2015 was compared with its corresponding percentage in 2024.
+
+```{r}
+#| label: fig-national-substance-change
+#| fig-cap: "Percentage-point changes in primary substance composition between 2015 and 2024."
+#| fig-width: 11
+#| fig-height: 7
+
+national_change_plot <- substance_change %>%
+  mutate(
+    direction = case_when(
+      percentage_point_change > 0 ~ "Increase",
+      percentage_point_change < 0 ~ "Decrease",
+      TRUE ~ "No change"
+    )
+  )
+
+ggplot(
+  national_change_plot,
+  aes(
+    x = percentage_point_change,
+    y = forcats::fct_reorder(
+      primary_category,
+      percentage_point_change
+    ),
+    fill = direction
+  )
+) +
+  geom_col(width = 0.7) +
+  geom_vline(
+    xintercept = 0,
+    color = "#333333",
+    linewidth = 0.5
+  ) +
+  geom_text(
+    aes(
+      label = sprintf(
+        "%+.2f",
+        percentage_point_change
+      ),
+      hjust = ifelse(
+        percentage_point_change >= 0,
+        -0.15,
+        1.15
+      )
+    ),
+    size = 3.7
+  ) +
+  scale_fill_manual(
+    values = c(
+      "Increase" = "#39866C",
+      "Decrease" = "#9B3448",
+      "No change" = "#9CA3AF"
+    )
+  ) +
+  scale_x_continuous(
+    expand = expansion(
+      mult = c(0.18, 0.18)
+    )
+  ) +
+  labs(
+    title = "Changes in Primary Substance Composition",
+    subtitle = "Comparison between 2015 and 2024",
+    x = "Percentage-Point Change",
+    y = NULL,
+    caption = "Source: SAMHSA TEDS-A, 2015–2024"
+  ) +
+  theme_research
+```
+
+```{r}
+#| label: tbl-national-substance-change
+#| tbl-cap: "National changes in identified primary substance categories, 2015–2024."
+
+substance_change %>%
+  arrange(
+    desc(percentage_point_change)
+  ) %>%
+  transmute(
+    `Substance Category` = primary_category,
+    `2015 (%)` = round(year_2015, 2),
+    `2024 (%)` = round(year_2024, 2),
+    `Percentage-Point Change` = round(
+      percentage_point_change,
+      2
+    )
+  ) %>%
+  knitr::kable()
+```
+
+Other stimulants experienced the largest increase in relative share, increasing by approximately 7.85 percentage points between 2015 and 2024. Alcohol followed with an increase of approximately 6.18 percentage points, while cocaine increased by approximately 2.32 percentage points.
+
+Opioids experienced the largest decrease, declining by approximately 10.8 percentage points. Cannabis also experienced a notable decline of approximately 4.8 percentage points.
+
+These changes demonstrate a shift in the composition of identified primary substances among recorded pregnant treatment admissions. They do not establish whether the prevalence of substance use among pregnant individuals in the general population increased or decreased.
+
+## Multiple-Substance Reporting
+
+Substance use treatment admissions may include information on more than one substance. Therefore, the primary, secondary, and tertiary substance variables were examined to provide a broader understanding of reported substance use patterns.
+
+```{r}
+#| label: fig-polysubstance-overall
+#| fig-cap: "Overall distribution of reported substance patterns."
+#| fig-width: 10
+#| fig-height: 5
+
+ggplot(
+  polysubstance_summary,
+  aes(
+    x = percentage,
+    y = forcats::fct_reorder(
+      substance_pattern,
+      percentage
+    ),
+    fill = substance_pattern
+  )
+) +
+  geom_col(
+    width = 0.7,
+    show.legend = FALSE
+  ) +
+  geom_text(
+    aes(
+      label = sprintf("%.1f%%", percentage)
+    ),
+    hjust = -0.15,
+    size = 4
+  ) +
+  scale_fill_manual(
+    values = c(
+      "Multiple substances" = "#9B3448",
+      "Single substance" = "#4477AA",
+      "Unknown/incomplete" = "#E69F00",
+      "No substance reported" = "#9CA3AF"
+    )
+  ) +
+  scale_x_continuous(
+    labels = scales::label_percent(
+      scale = 1
+    ),
+    expand = expansion(
+      mult = c(0, 0.18)
+    )
+  ) +
+  labs(
+    title = "Reported Substance Use Patterns",
+    subtitle = "Primary, secondary, and tertiary substance fields",
+    x = "Percentage of All Pregnant Admissions",
+    y = NULL,
+    caption = "Source: SAMHSA TEDS-A, 2015–2024"
+  ) +
+  theme_research
+```
+
+Approximately 52.8% of admissions included multiple reported substances, while 25.9% were classified as having a single reported substance.
+
+Approximately 18.4% contained unknown or incomplete substance information, and 2.8% were classified as having no reported substance.
+
+The relatively high proportion of admissions with multiple reported substances demonstrates the importance of considering substance use patterns beyond the primary substance alone.
+
+However, incomplete reporting limits the ability to determine the full extent of multiple-substance involvement within the dataset.
+
+## Temporal Trends in Multiple-Substance Reporting
+
+```{r}
+#| label: fig-polysubstance-temporal
+#| fig-cap: "Annual changes in reported substance patterns among pregnant treatment admissions."
+#| fig-width: 12
+#| fig-height: 7
+
+ggplot(
+  annual_polysubstance,
+  aes(
+    x = ADMYR,
+    y = percentage,
+    color = substance_pattern,
+    group = substance_pattern
+  )
+) +
+  geom_line(linewidth = 1.2) +
+  geom_point(size = 2.8) +
+  scale_color_manual(
+    values = c(
+      "Multiple substances" = "#9B3448",
+      "Single substance" = "#4477AA",
+      "Unknown/incomplete" = "#E69F00",
+      "No substance reported" = "#9CA3AF"
+    )
+  ) +
+  scale_x_continuous(
+    breaks = 2015:2024
+  ) +
+  scale_y_continuous(
+    labels = scales::label_percent(
+      scale = 1
+    )
+  ) +
+  labs(
+    title = "Temporal Changes in Substance Reporting Patterns",
+    subtitle = "Multiple, single, incomplete, and no reported substances",
+    x = "Admission Year",
+    y = "Percentage of All Pregnant Admissions",
+    caption = "Source: SAMHSA TEDS-A, 2015–2024"
+  ) +
+  theme_research
+```
+
+The proportion of admissions classified as involving multiple reported substances remained relatively stable between 2015 and 2021, generally accounting for approximately 57% to 59% of annual admissions.
+
+A decline was observed in 2022, followed by a more substantial reduction in 2023. By 2024, approximately 35.9% of admissions were classified as involving multiple reported substances.
+
+Although this pattern initially appears to suggest a reduction in multiple-substance involvement, changes in the completeness of substance reporting occurred during the same period.
+
+Therefore, the observed decline should not be interpreted as direct evidence that multiple-substance use during pregnancy has decreased. Reporting quality and geographic differences will be examined in greater detail in subsequent sections.
+
+# Spatial Analysis
+
+Although national trends provide an overall understanding of changes in reported substance use among pregnant treatment admissions, they do not fully capture the geographic variation occurring throughout the United States.
+
+Spatial analysis was conducted to identify differences in reported primary substance categories across jurisdictions and examine how these patterns changed between 2015 and 2024.
+
+## Geographic Reporting Coverage
+
+Before comparing substance use patterns geographically, reporting availability was examined across all jurisdictions and study years.
+
+This step was particularly important because not every jurisdiction contributed treatment admission records during every year of the study period.
+
+```{r}
+#| label: fig-geographic-coverage
+#| fig-cap: "Geographic reporting availability across jurisdictions and study years."
+#| fig-width: 12
+#| fig-height: 14
+
+coverage_status_colors <- c(
+  "Pregnant admissions recorded" = "#39866C",
+  "No recorded pregnant admissions" = "#E69F00",
+  "No known pregnancy status" = "#9B3448",
+  "No records in dataset" = "#D9D9D9"
+)
+
+ggplot(
+  state_reporting,
+  aes(
+    x = factor(ADMYR),
+    y = forcats::fct_rev(
+      factor(NAME)
+    ),
+    fill = reporting_status
+  )
+) +
+  geom_tile(
+    color = "white",
+    linewidth = 0.4
+  ) +
+  scale_fill_manual(
+    values = coverage_status_colors
+  ) +
+  labs(
+    title = "Geographic Reporting Coverage",
+    subtitle = "Availability of treatment admission records, 2015–2024",
+    x = "Admission Year",
+    y = NULL,
+    caption = "Source: SAMHSA TEDS-A, 2015–2024"
+  ) +
+  guides(
+    fill = guide_legend(ncol = 2)
+  ) +
+  theme_research +
+  theme(
+    axis.text.y = element_text(size = 9),
+    panel.grid = element_blank()
+  )
+```
+
+The geographic reporting assessment identified variation in the availability of treatment admission records throughout the study period.
+
+Of the 520 possible jurisdiction-year combinations, 18 did not contain treatment admission records. A total of 46 jurisdictions were consistently represented throughout all ten years.
+
+These differences were considered during the spatial analysis to avoid interpreting missing records as evidence of an absence of substance use or treatment need.
+
+## Geographic Coverage Summary
+
+```{r}
+#| label: tbl-coverage-summary
+#| tbl-cap: "Annual geographic reporting availability."
+
+state_reporting %>%
+  group_by(ADMYR) %>%
+  summarise(
+    `Jurisdictions Represented` = sum(
+      !is.na(total_admissions)
+    ),
+    `Jurisdictions Without Records` = sum(
+      is.na(total_admissions)
+    ),
+    .groups = "drop"
+  ) %>%
+  rename(
+    Year = ADMYR
+  ) %>%
+  knitr::kable()
+```
+
+Differences in geographic reporting coverage may influence national comparisons, particularly when jurisdictions with relatively large admission totals are absent during certain years.
+
+For this reason, subsequent analyses compare both the complete available dataset and the subset of consistently represented jurisdictions.
+
+## Leading Primary Substance Categories
+
+Categorical choropleth maps were developed to identify the most frequently reported primary substance category within each jurisdiction.
+
+The leading category represents the substance category accounting for the largest share of admissions with an identified primary substance.
+
+Jurisdictions with insufficient data, unavailable records, or tied leading categories were distinguished from jurisdictions with an identifiable leading substance category.
+
+```{r}
+#| label: spatial-map-setup
+#| include: false
+
+map_colors <- c(
+  "Opioids" = "#9B3448",
+  "Other stimulants" = "#E69F00",
+  "Cannabis" = "#39866C",
+  "Alcohol" = "#4477AA",
+  "Cocaine" = "#8866AA",
+  "Sedatives" = "#CC79A7",
+  "Hallucinogens" = "#56B4E9",
+  "Other substances" = "#A67C52",
+  "Tie" = "#333333",
+  "No data" = "#D9D9D9",
+  "Insufficient data" = "#F0E5D0"
+)
+
+theme_map <- theme_void(
+  base_size = 12
+) +
+  theme(
+    plot.title = element_text(
+      size = 18,
+      face = "bold",
+      color = "#243447"
+    ),
+    plot.subtitle = element_text(
+      size = 11,
+      color = "#555555"
+    ),
+    plot.caption = element_text(
+      size = 9,
+      color = "#666666"
+    ),
+    legend.position = "bottom",
+    legend.title = element_blank(),
+    strip.text = element_text(
+      size = 13,
+      face = "bold"
+    ),
+    plot.margin = margin(15, 15, 15, 15)
+  )
+
+make_dominant_map <- function(year) {
+
+  year_data <- state_map_data %>%
+    filter(ADMYR == year) %>%
+    tigris::shift_geometry(
+      position = "below",
+      preserve_area = FALSE
+    )
+
+  ggplot(year_data) +
+    geom_sf(
+      aes(fill = map_category),
+      color = "white",
+      linewidth = 0.3
+    ) +
+    scale_fill_manual(
+      values = map_colors,
+      limits = names(map_colors),
+      drop = FALSE,
+      na.value = "#D9D9D9"
+    ) +
+    labs(
+      title = paste(
+        "Leading Primary Substance:",
+        year
+      ),
+      subtitle = "Pregnant substance use treatment admissions",
+      caption = "Source: SAMHSA TEDS-A"
+    ) +
+    guides(
+      fill = guide_legend(nrow = 3)
+    ) +
+    theme_map
+}
+```
+
+### Geographic Distribution in 2015
+
+```{r}
+#| label: fig-dominant-2015
+#| fig-cap: "Leading primary substance categories by jurisdiction in 2015."
+#| fig-width: 12
+#| fig-height: 8
+
+make_dominant_map(2015)
+```
+
+The 2015 geographic distribution provides a baseline for examining changes in reported primary substance categories throughout the study period.
+
+Although opioids represented a substantial portion of identified primary substance admissions nationally, geographic variation was already present at the beginning of the study period.
+
+### Geographic Distribution in 2024
+
+```{r}
+#| label: fig-dominant-2024
+#| fig-cap: "Leading primary substance categories by jurisdiction in 2024."
+#| fig-width: 12
+#| fig-height: 8
+
+make_dominant_map(2024)
+```
+
+The 2024 geographic distribution demonstrates that opioids continued to represent the leading primary substance category across many jurisdictions.
+
+However, other stimulants were also the leading category across a substantial number of jurisdictions, while cannabis was identified as the leading category in a smaller number of geographic areas.
+
+These findings demonstrate that the national distribution of primary substances does not necessarily reflect the patterns observed within individual states.
+
+## Comparing Geographic Patterns
+
+To provide a more direct comparison between the beginning and end of the study period, the 2015 and 2024 categorical choropleth maps were displayed alongside one another.
+
+```{r}
+#| label: fig-dominant-comparison
+#| fig-cap: "Comparison of leading primary substance categories in 2015 and 2024."
+#| fig-width: 15
+#| fig-height: 8
+
+map_2015_plot <- make_dominant_map(2015)
+
+map_2024_plot <- make_dominant_map(2024)
+
+(
+  map_2015_plot +
+  map_2024_plot
+) +
+  patchwork::plot_layout(
+    ncol = 2,
+    guides = "collect"
+  ) +
+  patchwork::plot_annotation(
+    title = "Changing Geographic Patterns of Primary Substance Use",
+    subtitle = "Comparison between the beginning and end of the study period"
+  ) &
+  theme(
+    legend.position = "bottom"
+  )
+```
+
+The comparison illustrates how the geographic distribution of leading primary substance categories changed over the ten-year period.
+
+While several jurisdictions maintained the same leading substance category, others experienced shifts in the composition of identified primary substances.
+
+However, a change in the leading category does not necessarily indicate a substantial increase in the absolute number of admissions associated with that substance. A relatively small change in composition may also result in a different leading category.
+
+## Leading Substance Categories in 2024
+
+```{r}
+#| label: tbl-dominant-2024
+#| tbl-cap: "Distribution of leading primary substance categories across jurisdictions in 2024."
+
+state_map_data %>%
+  sf::st_drop_geometry() %>%
+  filter(ADMYR == 2024) %>%
+  count(
+    map_category,
+    name = "Jurisdictions"
+  ) %>%
+  arrange(
+    desc(Jurisdictions)
+  ) %>%
+  rename(
+    `Leading Category` = map_category
+  ) %>%
+  knitr::kable()
+```
+
+In 2024, opioids represented the leading primary substance category in 27 jurisdictions, while other stimulants represented the leading category in 14 jurisdictions.
+
+Cannabis was identified as the leading category in two jurisdictions. Six jurisdictions were classified as having insufficient data, two did not contain available records, and one had a tied leading category.
+
+These classifications emphasize the importance of distinguishing between geographic patterns supported by the available data and jurisdictions where the available information limits interpretation.
+
+## Temporal Changes in Geographic Dominance
+
+The number of jurisdictions associated with each leading primary substance category was examined across all ten study years.
+
+```{r}
+#| label: fig-dominant-temporal
+#| fig-cap: "Annual distribution of leading primary substance categories across geographic jurisdictions."
+#| fig-width: 12
+#| fig-height: 7
+
+ggplot(
+  dominant_yearly,
+  aes(
+    x = factor(ADMYR),
+    y = jurisdictions,
+    fill = map_category
+  )
+) +
+  geom_col(
+    width = 0.8,
+    color = "white",
+    linewidth = 0.2
+  ) +
+  scale_fill_manual(
+    values = map_colors
+  ) +
+  scale_y_continuous(
+    breaks = seq(0, 52, 10)
+  ) +
+  labs(
+    title = "Geographic Distribution of Leading Substances",
+    subtitle = "Number of jurisdictions by leading category and year",
+    x = "Admission Year",
+    y = "Number of Jurisdictions",
+    caption = "Source: SAMHSA TEDS-A, 2015–2024"
+  ) +
+  guides(
+    fill = guide_legend(nrow = 3)
+  ) +
+  theme_research
+```
+
+This visualization provides a geographic perspective that differs from the national substance composition analysis.
+
+Rather than weighting jurisdictions according to their number of treatment admissions, each jurisdiction contributes one observation to the annual geographic distribution.
+
+Consequently, the visualization provides information about the geographic extent of leading substance categories rather than their overall national admission totals.
+
+## Changes in Leading Substance Categories
+
+Jurisdictions were classified according to whether their leading primary substance category changed between 2015 and 2024.
+
+Jurisdictions without sufficient comparable information were maintained as a separate classification.
+
+```{r}
+#| label: fig-dominant-change
+#| fig-cap: "Geographic changes in leading primary substance categories between 2015 and 2024."
+#| fig-width: 12
+#| fig-height: 8
+
+dominant_change_map <- us_states_clean %>%
+  left_join(
+    dominant_change %>%
+      select(
+        STFIPS,
+        change_status
+      ),
+    by = "STFIPS"
+  ) %>%
+  tigris::shift_geometry(
+    position = "below",
+    preserve_area = FALSE
+  )
+
+ggplot(dominant_change_map) +
+  geom_sf(
+    aes(fill = change_status),
+    color = "white",
+    linewidth = 0.3
+  ) +
+  scale_fill_manual(
+    values = c(
+      "Changed" = "#9B3448",
+      "Unchanged" = "#39866C",
+      "Not comparable" = "#D9D9D9",
+      "Tie" = "#E69F00"
+    ),
+    na.value = "#D9D9D9"
+  ) +
+  labs(
+    title = "Changes in Leading Primary Substance Categories",
+    subtitle = "Geographic comparison between 2015 and 2024",
+    caption = "Source: SAMHSA TEDS-A, 2015–2024"
+  ) +
+  theme_map
+```
+
+```{r}
+#| label: tbl-dominant-change-summary
+#| tbl-cap: "Summary of changes in leading primary substance categories."
+
+dominant_change %>%
+  count(
+    change_status,
+    name = "Jurisdictions"
+  ) %>%
+  arrange(
+    desc(Jurisdictions)
+  ) %>%
+  rename(
+    Classification = change_status
+  ) %>%
+  knitr::kable()
+```
+
+A total of 32 jurisdictions maintained the same leading primary substance category between 2015 and 2024, while ten jurisdictions experienced a change.
+
+The remaining jurisdictions were classified as not comparable or as having a tied leading category.
+
+Although many jurisdictions maintained their leading substance category, changes in the relative composition of individual substances may still have occurred within these geographic areas.
+
+## Substance Category Transitions
+
+```{r}
+#| label: tbl-substance-transitions
+#| tbl-cap: "Observed transitions between leading primary substance categories."
+
+substance_transitions %>%
+  arrange(
+    desc(jurisdictions)
+  ) %>%
+  rename(
+    `Leading Category in 2015` = year_2015,
+    `Leading Category in 2024` = year_2024,
+    Jurisdictions = jurisdictions
+  ) %>%
+  knitr::kable()
+```
+
+Among the jurisdictions that experienced a change in their leading primary substance category, four transitioned to opioids, four transitioned to other stimulants, and two transitioned to cannabis.
+
+These transitions demonstrate that changes did not occur uniformly across the United States. While some jurisdictions shifted toward other stimulants, others experienced changes in the opposite direction.
+
+## Spatial Changes in Primary Substance Composition
+
+Although categorical choropleth maps identify the leading substance category within each jurisdiction, they do not provide information regarding the magnitude of changes in substance composition.
+
+Continuous choropleth maps were therefore developed to examine percentage-point changes between 2015 and 2024 for the five major primary substance categories.
+
+Only jurisdictions classified as comparable in the endpoint analysis were assigned percentage-point changes. Other jurisdictions were displayed in gray.
+
+```{r}
+#| label: continuous-map-setup
+#| include: false
+
+major_state_changes <- state_substance_change %>%
+  filter(
+    primary_category %in% major_categories
+  )
+
+change_limit <- max(
+  abs(
+    major_state_changes$percentage_point_change[
+      major_state_changes$comparable %in% TRUE
+    ]
+  ),
+  na.rm = TRUE
+)
+
+change_limit <- ceiling(
+  change_limit / 10
+) * 10
+
+make_change_map <- function(category) {
+
+  category_data <- state_substance_change %>%
+    filter(
+      primary_category == category
+    ) %>%
+    mutate(
+      map_change = if_else(
+        comparable %in% TRUE,
+        percentage_point_change,
+        NA_real_
+      )
+    ) %>%
+    select(
+      STFIPS,
+      map_change
+    )
+
+  category_map <- us_states_clean %>%
+    left_join(
+      category_data,
+      by = "STFIPS"
+    ) %>%
+    tigris::shift_geometry(
+      position = "below",
+      preserve_area = FALSE
+    )
+
+  ggplot(category_map) +
+    geom_sf(
+      aes(fill = map_change),
+      color = "white",
+      linewidth = 0.3
+    ) +
+    scale_fill_gradient2(
+      low = "#4477AA",
+      mid = "#FAF7F0",
+      high = "#9B3448",
+      midpoint = 0,
+      limits = c(
+        -change_limit,
+        change_limit
+      ),
+      na.value = "#D9D9D9",
+      name = "Percentage-point change"
+    ) +
+    labs(
+      title = paste(
+        category,
+        "2015–2024",
+        sep = ": "
+      ),
+      subtitle = "Change in relative share of identified primary substances",
+      caption = "Gray: unavailable or insufficient comparable data"
+    ) +
+    theme_map +
+    theme(
+      legend.title = element_text(
+        size = 10
+      )
+    )
+}
+```
+
+### Opioids
+
+```{r}
+#| label: fig-opioid-spatial-change
+#| fig-cap: "State-level percentage-point changes in opioid primary substance composition."
+#| fig-width: 12
+#| fig-height: 8
+
+make_change_map("Opioids")
+```
+
+Opioids experienced the largest national decline in relative share between 2015 and 2024.
+
+However, the spatial distribution demonstrates that this decline was not uniform across jurisdictions. Among the 43 comparable jurisdictions, 32 experienced a decrease in the relative share of opioids, while 11 experienced an increase.
+
+The presence of jurisdictions with increasing opioid shares demonstrates that national declines may conceal important geographic differences.
+
+### Other Stimulants
+
+```{r}
+#| label: fig-stimulant-spatial-change
+#| fig-cap: "State-level percentage-point changes in other stimulant primary substance composition."
+#| fig-width: 12
+#| fig-height: 8
+
+make_change_map("Other stimulants")
+```
+
+Other stimulants experienced the largest national increase in relative share throughout the study period.
+
+At the jurisdiction level, 33 comparable geographic areas experienced an increase in the relative share of other stimulants, while nine experienced a decrease.
+
+This pattern indicates that the increasing representation of other stimulants was geographically widespread, although it did not occur uniformly throughout the United States.
+
+### Cannabis
+
+```{r}
+#| label: fig-cannabis-spatial-change
+#| fig-cap: "State-level percentage-point changes in cannabis primary substance composition."
+#| fig-width: 12
+#| fig-height: 8
+
+make_change_map("Cannabis")
+```
+
+Cannabis experienced an overall national decline in relative share between 2015 and 2024.
+
+Among comparable jurisdictions, 29 experienced a decrease, while 14 experienced an increase.
+
+These findings demonstrate that changes in cannabis-related treatment admission composition varied geographically despite the overall national decline.
+
+### Alcohol
+
+```{r}
+#| label: fig-alcohol-spatial-change
+#| fig-cap: "State-level percentage-point changes in alcohol primary substance composition."
+#| fig-width: 12
+#| fig-height: 8
+
+make_change_map("Alcohol")
+```
+
+Alcohol experienced an increase in its national relative share of identified primary substance admissions.
+
+The spatial analysis identified increases in 30 comparable jurisdictions and decreases in 13 jurisdictions.
+
+The geographic distribution suggests that the increasing representation of alcohol was observed across a substantial portion of the study area.
+
+### Cocaine
+
+```{r}
+#| label: fig-cocaine-spatial-change
+#| fig-cap: "State-level percentage-point changes in cocaine primary substance composition."
+#| fig-width: 12
+#| fig-height: 8
+
+make_change_map("Cocaine")
+```
+
+Cocaine experienced a smaller national increase in relative share compared with alcohol and other stimulants.
+
+Among comparable jurisdictions, 24 experienced an increase, while 16 experienced a decrease.
+
+The remaining comparable jurisdictions experienced no change. These findings demonstrate additional geographic variation in the composition of reported primary substances.
+
+## Combined Spatial Comparison
+
+```{r}
+#| label: fig-combined-spatial-change
+#| fig-cap: "Combined geographic comparison of changes in the five major primary substance categories."
+#| fig-width: 15
+#| fig-height: 15
+
+combined_change_maps <- lapply(
+  major_categories,
+  make_change_map
+)
+
+patchwork::wrap_plots(
+  combined_change_maps,
+  ncol = 2,
+  guides = "collect"
+) +
+  patchwork::plot_annotation(
+    title = "Spatial Changes in Primary Substance Composition",
+    subtitle = "Percentage-point changes between 2015 and 2024"
+  ) &
+  theme(
+    legend.position = "bottom"
+  )
+```
+
+A shared diverging color scale was applied across the five substance category maps to facilitate comparisons of the magnitude and direction of geographic changes.
+
+Blue represents a decrease in relative share, while burgundy represents an increase. Areas displayed in gray represent jurisdictions without sufficient comparable information.
+
+The combined visualization demonstrates that different substance categories experienced distinct geographic patterns throughout the study period.
+
+## Summary of Spatial Changes
+
+```{r}
+#| label: tbl-spatial-change-summary
+#| tbl-cap: "Descriptive summary of jurisdiction-level percentage-point changes."
+
+spatial_change_summary %>%
+  arrange(
+    desc(mean_change)
+  ) %>%
+  transmute(
+    `Substance Category` = primary_category,
+    `Comparable Jurisdictions` = comparable_jurisdictions,
+    `Mean Change` = round(mean_change, 2),
+    `Median Change` = round(median_change, 2),
+    `Increased` = jurisdictions_increased,
+    `Decreased` = jurisdictions_decreased,
+    `No Change` = comparable_jurisdictions -
+      jurisdictions_increased -
+      jurisdictions_decreased
+  ) %>%
+  knitr::kable()
+```
+
+```{r}
+#| label: fig-spatial-change-summary
+#| fig-cap: "Number of comparable jurisdictions experiencing increases, decreases, or no change in primary substance composition."
+#| fig-width: 12
+#| fig-height: 7
+
+spatial_direction <- spatial_change_summary %>%
+  mutate(
+    jurisdictions_unchanged =
+      comparable_jurisdictions -
+      jurisdictions_increased -
+      jurisdictions_decreased
+  ) %>%
+  select(
+    primary_category,
+    jurisdictions_increased,
+    jurisdictions_decreased,
+    jurisdictions_unchanged
+  ) %>%
+  pivot_longer(
+    cols = -primary_category,
+    names_to = "direction",
+    values_to = "jurisdictions"
+  ) %>%
+  mutate(
+    direction = recode(
+      direction,
+      "jurisdictions_increased" = "Increase",
+      "jurisdictions_decreased" = "Decrease",
+      "jurisdictions_unchanged" = "No change"
+    )
+  )
+
+ggplot(
+  spatial_direction,
+  aes(
+    x = jurisdictions,
+    y = primary_category,
+    fill = direction
+  )
+) +
+  geom_col(
+    position = "dodge",
+    width = 0.75
+  ) +
+  scale_fill_manual(
+    values = c(
+      "Increase" = "#9B3448",
+      "Decrease" = "#4477AA",
+      "No change" = "#D9D9D9"
+    )
+  ) +
+  labs(
+    title = "Direction of Geographic Changes",
+    subtitle = "Comparison of primary substance composition, 2015–2024",
+    x = "Number of Comparable Jurisdictions",
+    y = NULL,
+    caption = "Source: SAMHSA TEDS-A, 2015–2024"
+  ) +
+  theme_research
+```
+
+The spatial analysis identified meaningful descriptive differences in the direction and magnitude of changes across jurisdictions.
+
+Other stimulants demonstrated the largest average increase across comparable jurisdictions, while opioids demonstrated the largest average decrease.
+
+However, the jurisdiction-level mean percentage-point change differs from the national percentage-point change. The jurisdiction-level mean assigns equal weight to each comparable jurisdiction, while the national calculation reflects the distribution of individual admission records.
+
+This distinction provides two complementary perspectives: the geographic distribution of changes and the overall composition of recorded treatment admissions.
+
+The results also demonstrate the importance of considering regional differences rather than relying exclusively on national summaries. Subsequent analysis examines whether these spatial patterns differ across the major United States Census regions.
+
+# Regional Analysis
+
+The previous spatial analysis identified considerable geographic variation in the composition of reported primary substances among pregnant treatment admissions. However, examining individual jurisdictions does not necessarily provide a broader understanding of regional patterns.
+
+To further investigate these geographic differences, jurisdictions were grouped according to the four major United States Census regions: Northeast, Midwest, South, and West.
+
+Puerto Rico was retained in the national and jurisdiction-level analyses but excluded from comparisons between the four standard Census regions.
+
+## Regional Geographic Boundaries
+
+```{r}
+#| label: fig-census-regions
+#| fig-cap: "United States Census regions used in the regional analysis."
+#| fig-width: 12
+#| fig-height: 7
+
+region_lookup <- tibble(
+  NAME = state.name,
+  census_region = as.character(state.region)
+) %>%
+  mutate(
+    census_region = recode(
+      census_region,
+      "North Central" = "Midwest"
+    )
+  ) %>%
+  bind_rows(
+    tibble(
+      NAME = c(
+        "District of Columbia",
+        "Puerto Rico"
+      ),
+      census_region = c(
+        "South",
+        "Puerto Rico"
+      )
+    )
+  )
+
+region_colors <- c(
+  "Northeast" = "#8866AA",
+  "Midwest" = "#E69F00",
+  "South" = "#39866C",
+  "West" = "#4477AA",
+  "Puerto Rico" = "#9CA3AF"
+)
+
+regional_map <- us_states_clean %>%
+  left_join(
+    region_lookup,
+    by = "NAME"
+  ) %>%
+  tigris::shift_geometry(
+    position = "below",
+    preserve_area = FALSE
+  )
+
+ggplot(regional_map) +
+  geom_sf(
+    aes(fill = census_region),
+    color = "white",
+    linewidth = 0.4
+  ) +
+  scale_fill_manual(
+    values = region_colors
+  ) +
+  labs(
+    title = "United States Census Regions",
+    subtitle = "Geographic framework for regional comparisons",
+    caption = "Source: U.S. Census Bureau"
+  ) +
+  theme_map
+```
+
+Grouping jurisdictions into regions provides an additional level of geographic analysis between national and individual jurisdiction-level comparisons.
+
+Although jurisdictions within the same region may share certain geographic and socioeconomic characteristics, regional grouping does not imply that their treatment systems or substance use patterns are identical.
+
+## Regional Primary Substance Trends
+
+Annual primary substance percentages were examined across the four Census regions to identify similarities and differences in temporal patterns.
+
+```{r}
+#| label: fig-regional-substance-trends
+#| fig-cap: "Annual primary substance trends across the four United States Census regions."
+#| fig-width: 13
+#| fig-height: 10
+
+regional_major <- regional_substances %>%
+  filter(
+    primary_category %in% major_categories,
+    census_region %in% c(
+      "Northeast",
+      "Midwest",
+      "South",
+      "West"
+    )
+  ) %>%
+  mutate(
+    census_region = factor(
+      census_region,
+      levels = c(
+        "Northeast",
+        "Midwest",
+        "South",
+        "West"
+      )
+    )
+  )
+
+ggplot(
+  regional_major,
+  aes(
+    x = ADMYR,
+    y = percentage,
+    color = primary_category,
+    group = primary_category
+  )
+) +
+  geom_line(linewidth = 1.1) +
+  geom_point(size = 2) +
+  facet_wrap(
+    ~ census_region,
+    ncol = 2
+  ) +
+  scale_color_manual(
+    values = substance_colors
+  ) +
+  scale_x_continuous(
+    breaks = seq(2015, 2024, 2)
+  ) +
+  scale_y_continuous(
+    labels = scales::label_percent(
+      scale = 1
+    )
+  ) +
+  labs(
+    title = "Regional Primary Substance Trends",
+    subtitle = "Comparison of the five major substance categories",
+    x = "Admission Year",
+    y = "Percentage of Valid Primary Substance Admissions",
+    caption = "Source: SAMHSA TEDS-A, 2015–2024"
+  ) +
+  theme_research
+```
+
+The regional analysis demonstrates that changes in primary substance composition did not occur uniformly throughout the United States.
+
+The Northeast, Midwest, and South experienced declines in the relative share of opioids between 2015 and 2024. However, the Western region demonstrated a different pattern, with an increase in the relative share of opioids.
+
+Differences were also observed in the representation of other stimulants, alcohol, cannabis, and cocaine.
+
+These findings suggest that national trends may conceal important regional differences in the composition of recorded treatment admissions.
+
+## Regional Substance Composition in 2024
+
+```{r}
+#| label: fig-regional-composition-2024
+#| fig-cap: "Primary substance composition across Census regions in 2024."
+#| fig-width: 12
+#| fig-height: 7
+
+regional_substances %>%
+  filter(
+    ADMYR == 2024,
+    census_region %in% c(
+      "Northeast",
+      "Midwest",
+      "South",
+      "West"
+    )
+  ) %>%
+  ggplot(
+    aes(
+      x = census_region,
+      y = proportion,
+      fill = primary_category
+    )
+  ) +
+  geom_col(
+    width = 0.7,
+    color = "white",
+    linewidth = 0.2
+  ) +
+  scale_fill_manual(
+    values = substance_colors
+  ) +
+  scale_y_continuous(
+    labels = scales::label_percent(),
+    breaks = seq(0, 1, 0.2)
+  ) +
+  labs(
+    title = "Regional Primary Substance Composition",
+    subtitle = "Distribution of identified primary substances in 2024",
+    x = "Census Region",
+    y = "Percentage of Valid Admissions",
+    caption = "Source: SAMHSA TEDS-A, 2024"
+  ) +
+  guides(
+    fill = guide_legend(nrow = 2)
+  ) +
+  theme_research
+```
+
+The regional composition comparison provides a more detailed understanding of how identified primary substances were distributed at the end of the study period.
+
+Differences in the relative contribution of each substance category demonstrate that treatment admission patterns vary across geographic regions.
+
+These differences may be relevant when considering regional treatment needs. However, treatment admission composition alone cannot establish whether existing treatment services adequately meet the needs of the general population.
+
+## Regional Percentage-Point Changes
+
+Percentage-point changes between 2015 and 2024 were calculated for the five major primary substance categories within each Census region.
+
+```{r}
+#| label: fig-regional-change
+#| fig-cap: "Regional percentage-point changes in primary substance composition between 2015 and 2024."
+#| fig-width: 13
+#| fig-height: 8
+
+regional_change_plot <- regional_change %>%
+  filter(
+    primary_category %in% major_categories,
+    census_region %in% c(
+      "Northeast",
+      "Midwest",
+      "South",
+      "West"
+    )
+  )
+
+ggplot(
+  regional_change_plot,
+  aes(
+    x = primary_category,
+    y = percentage_point_change,
+    fill = primary_category
+  )
+) +
+  geom_col(
+    width = 0.7,
+    show.legend = FALSE
+  ) +
+  geom_hline(
+    yintercept = 0,
+    color = "#333333",
+    linewidth = 0.5
+  ) +
+  facet_wrap(
+    ~ census_region,
+    ncol = 2
+  ) +
+  scale_fill_manual(
+    values = substance_colors
+  ) +
+  labs(
+    title = "Regional Changes in Primary Substance Composition",
+    subtitle = "Percentage-point changes between 2015 and 2024",
+    x = NULL,
+    y = "Percentage-Point Change",
+    caption = "Source: SAMHSA TEDS-A, 2015–2024"
+  ) +
+  theme_research +
+  theme(
+    axis.text.x = element_text(
+      angle = 35,
+      hjust = 1
+    )
+  )
+```
+
+### Northeast
+
+The Northeast experienced a decline of approximately 14.7 percentage points in the relative share of opioids.
+
+Cocaine demonstrated a particularly notable increase of approximately 11.3 percentage points, representing a larger increase than was observed nationally.
+
+Alcohol and other stimulants also increased in relative share, while cannabis declined.
+
+### Midwest
+
+The Midwest experienced a decline of approximately 18.6 percentage points in the relative share of opioids.
+
+Other stimulants increased by approximately 13.4 percentage points, representing one of the most substantial regional changes observed throughout the study period.
+
+Alcohol and cocaine also increased, while cannabis declined.
+
+### South
+
+The South experienced a decline of approximately 17.2 percentage points in the relative share of opioids.
+
+Other stimulants increased by approximately 16.7 percentage points, representing the largest regional increase in this substance category.
+
+Changes in cannabis and cocaine were comparatively small, while alcohol experienced a modest increase.
+
+### West
+
+The Western region demonstrated a different pattern from the other three Census regions.
+
+The relative share of opioids increased by approximately 6.35 percentage points, while other stimulants declined by approximately 8.47 percentage points.
+
+Alcohol also experienced a substantial increase, while cannabis declined.
+
+This regional contrast is particularly important because it demonstrates that the national decline in opioid representation and increase in other stimulant representation were not consistent across all geographic regions.
+
+However, the Western region also experienced substantial differences in geographic coverage and substance reporting completeness. These limitations must be considered before interpreting the observed regional changes.
+
+## Regional Change Heatmap
+
+A heatmap was developed to provide a more direct comparison of percentage-point changes across substance categories and Census regions.
+
+```{r}
+#| label: fig-regional-heatmap
+#| fig-cap: "Heatmap of regional percentage-point changes in primary substance composition."
+#| fig-width: 11
+#| fig-height: 6
+
+ggplot(
+  regional_change_plot,
+  aes(
+    x = census_region,
+    y = primary_category,
+    fill = percentage_point_change
+  )
+) +
+  geom_tile(
+    color = "white",
+    linewidth = 0.8
+  ) +
+  geom_text(
+    aes(
+      label = sprintf(
+        "%+.1f",
+        percentage_point_change
+      ),
+      color = abs(
+        percentage_point_change
+      ) > 10
+    ),
+    size = 4.5
+  ) +
+  scale_color_manual(
+    values = c(
+      "TRUE" = "white",
+      "FALSE" = "#333333"
+    ),
+    guide = "none"
+  ) +
+  scale_fill_gradient2(
+    low = "#4477AA",
+    mid = "#FAF7F0",
+    high = "#9B3448",
+    midpoint = 0,
+    limits = c(-20, 20),
+    name = "Percentage-point change"
+  ) +
+  labs(
+    title = "Regional Differences in Substance Composition",
+    subtitle = "Comparison between 2015 and 2024",
+    x = "Census Region",
+    y = NULL,
+    caption = "Source: SAMHSA TEDS-A, 2015–2024"
+  ) +
+  theme_research +
+  theme(
+    panel.grid = element_blank(),
+    legend.title = element_text(
+      size = 10
+    )
+  )
+```
+
+The heatmap highlights the contrasting patterns observed in the Western region compared with the Northeast, Midwest, and South.
+
+It also demonstrates that changes in individual substance categories varied considerably in magnitude across geographic regions.
+
+These findings reinforce the importance of incorporating geographic analysis into studies of substance use treatment admissions rather than relying exclusively on national averages.
+
+# Sensitivity Analysis
+
+Geographic reporting availability varied throughout the study period. Consequently, changes in the jurisdictions represented within the dataset may have influenced the national and regional findings.
+
+A sensitivity analysis was conducted to evaluate whether the observed patterns remained consistent when restricting the analysis to the 46 jurisdictions represented in all ten study years.
+
+## National Sensitivity Comparison
+
+```{r}
+#| label: fig-national-sensitivity
+#| fig-cap: "Comparison of national substance composition changes across geographic coverage groups."
+#| fig-width: 12
+#| fig-height: 8
+
+ggplot(
+  sensitivity_comparison,
+  aes(
+    x = percentage_point_change,
+    y = primary_category,
+    fill = coverage
+  )
+) +
+  geom_col(
+    position = position_dodge(
+      width = 0.8
+    ),
+    width = 0.7
+  ) +
+  geom_vline(
+    xintercept = 0,
+    color = "#333333",
+    linewidth = 0.5
+  ) +
+  scale_fill_manual(
+    values = coverage_colors
+  ) +
+  labs(
+    title = "Sensitivity of National Substance Trends",
+    subtitle = "All available versus consistently represented jurisdictions",
+    x = "Percentage-Point Change, 2015–2024",
+    y = NULL,
+    caption = "Source: SAMHSA TEDS-A, 2015–2024"
+  ) +
+  theme_research
+```
+
+```{r}
+#| label: tbl-national-sensitivity
+#| tbl-cap: "Comparison of percentage-point changes across geographic coverage groups."
+
+sensitivity_comparison %>%
+  select(
+    primary_category,
+    coverage,
+    percentage_point_change
+  ) %>%
+  pivot_wider(
+    names_from = coverage,
+    values_from = percentage_point_change
+  ) %>%
+  mutate(
+    across(
+      where(is.numeric),
+      ~ round(.x, 2)
+    )
+  ) %>%
+  rename(
+    `Substance Category` = primary_category
+  ) %>%
+  knitr::kable()
+```
+
+The sensitivity analysis demonstrated that the direction of change remained consistent across all eight primary substance categories when restricting the analysis to consistently represented jurisdictions.
+
+Other stimulants and alcohol continued to demonstrate the largest increases in relative share, while opioids and cannabis continued to demonstrate the largest decreases.
+
+The similarity between the two analytical groups suggests that changes in geographic reporting coverage alone do not fully explain the observed national trends.
+
+However, this comparison does not account for all potential differences in reporting practices, treatment accessibility, or substance reporting completeness.
+
+## Regional Sensitivity Comparison
+
+To further evaluate the geographic findings, regional percentage-point changes were compared between all available jurisdictions and consistently represented jurisdictions.
+
+```{r}
+#| label: fig-regional-sensitivity
+#| fig-cap: "Regional sensitivity comparison across geographic coverage groups."
+#| fig-width: 14
+#| fig-height: 10
+
+regional_sensitivity <- bind_rows(
+  regional_change %>%
+    mutate(
+      coverage = "All available jurisdictions"
+    ),
+  regional_consistent_change %>%
+    mutate(
+      coverage = "Consistent jurisdictions"
+    )
+) %>%
+  filter(
+    primary_category %in% major_categories,
+    census_region %in% c(
+      "Northeast",
+      "Midwest",
+      "South",
+      "West"
+    )
+  )
+
+ggplot(
+  regional_sensitivity,
+  aes(
+    x = percentage_point_change,
+    y = primary_category,
+    fill = coverage
+  )
+) +
+  geom_col(
+    position = position_dodge(
+      width = 0.8
+    ),
+    width = 0.7
+  ) +
+  geom_vline(
+    xintercept = 0,
+    color = "#333333",
+    linewidth = 0.5
+  ) +
+  facet_wrap(
+    ~ census_region,
+    ncol = 2
+  ) +
+  scale_fill_manual(
+    values = coverage_colors
+  ) +
+  labs(
+    title = "Sensitivity of Regional Substance Trends",
+    subtitle = "Comparison across geographic reporting coverage groups",
+    x = "Percentage-Point Change, 2015–2024",
+    y = NULL,
+    caption = "Source: SAMHSA TEDS-A, 2015–2024"
+  ) +
+  theme_research
+```
+
+The regional sensitivity analysis identified similar overall patterns across the two geographic coverage groups.
+
+The Northeast, Midwest, and South continued to demonstrate declines in the relative share of opioids, while the Western region continued to demonstrate an increase.
+
+When restricting the Western region to consistently represented jurisdictions, the relative share of opioids increased by approximately 9.19 percentage points, while other stimulants declined by approximately 10.5 percentage points.
+
+The persistence of these contrasting patterns suggests that inconsistent geographic representation alone does not explain the regional differences.
+
+Nevertheless, the findings should be interpreted cautiously because consistently represented jurisdictions may still experience substantial changes in the completeness of their reported substance information.
+
+## Multiple-Substance Sensitivity Analysis
+
+The sensitivity analysis was also extended to examine whether changes in geographic reporting coverage influenced the observed decline in multiple-substance reporting.
+
+```{r}
+#| label: fig-polysubstance-sensitivity
+#| fig-cap: "Annual multiple-substance reporting across geographic coverage groups."
+#| fig-width: 12
+#| fig-height: 7
+
+ggplot(
+  poly_sensitivity,
+  aes(
+    x = ADMYR,
+    y = proportion,
+    color = coverage,
+    group = coverage
+  )
+) +
+  geom_line(linewidth = 1.2) +
+  geom_point(size = 3) +
+  scale_color_manual(
+    values = coverage_colors
+  ) +
+  scale_x_continuous(
+    breaks = 2015:2024
+  ) +
+  scale_y_continuous(
+    labels = scales::label_percent()
+  ) +
+  labs(
+    title = "Sensitivity of Multiple-Substance Reporting",
+    subtitle = "Comparison of geographic reporting coverage groups",
+    x = "Admission Year",
+    y = "Percentage of Admissions With Multiple Reported Substances",
+    caption = "Source: SAMHSA TEDS-A, 2015–2024"
+  ) +
+  theme_research
+```
+
+Both geographic coverage groups demonstrated a decline in the proportion of admissions classified as involving multiple reported substances during the latter portion of the study period.
+
+However, the consistently represented jurisdictions maintained a higher proportion of multiple-substance reporting in 2023 and 2024 compared with the complete available dataset.
+
+In 2024, approximately 35.9% of admissions across all available jurisdictions were classified as involving multiple reported substances, compared with approximately 41.0% among consistently represented jurisdictions.
+
+This difference suggests that geographic coverage may have contributed to the magnitude of the observed decline, although it does not fully explain the overall pattern.
+
+## Interpretation of Sensitivity Findings
+
+The sensitivity analyses provide additional support for the consistency of the primary descriptive findings.
+
+Restricting the analysis to jurisdictions represented throughout the entire study period did not reverse the direction of national changes in primary substance composition. Regional contrasts also remained evident, particularly within the Western United States.
+
+However, consistent geographic representation should not be interpreted as equivalent to complete or consistent substance reporting.
+
+The observed reduction in multiple-substance reporting, along with differences in primary substance completeness, indicates that additional data quality assessments are necessary.
+
+Therefore, the findings are best interpreted as changes in the composition of recorded treatment admissions rather than definitive changes in underlying substance use behaviors among pregnant individuals.
+
+# Interactive Geographic Exploration
+
+The static visualizations presented in the previous sections provide an overview of geographic and temporal changes in reported primary substance categories.
+
+However, interactive visualizations provide an additional opportunity to explore the results at the jurisdiction level. Users can examine individual years, compare geographic areas, and interact with the analytical results without modifying the underlying code.
+
+## Interactive Map of Leading Primary Substances
+
+The following interactive map displays the leading primary substance category within each jurisdiction between 2015 and 2024.
+
+Use the year selection menu in the upper-right corner to explore changes throughout the study period. Selecting an individual jurisdiction will display its name, admission year, and leading primary substance classification.
+
+```{r}
+#| label: interactive-dominant-map
+#| fig-width: 12
+#| fig-height: 8
+
+interactive_map_data <- state_map_data %>%
+  sf::st_transform(5070) %>%
+  sf::st_simplify(
+    dTolerance = 1000,
+    preserveTopology = TRUE
+  ) %>%
+  sf::st_transform(4326) %>%
+  mutate(
+    display_category = as.character(
+      map_category
+    ),
+    popup_text = paste0(
+      "<strong>", NAME, "</strong>",
+      "<br>Admission Year: ", ADMYR,
+      "<br>Leading Category: ",
+      display_category
+    )
+  ) %>%
+  select(
+    NAME,
+    ADMYR,
+    display_category,
+    popup_text,
+    geometry
+  )
+
+dominant_palette <- leaflet::colorFactor(
+  palette = unname(map_colors),
+  levels = names(map_colors),
+  na.color = "#D9D9D9"
+)
+
+map_years <- leaflet(
+  options = leafletOptions(
+    minZoom = 2,
+    maxZoom = 10
+  )
+) %>%
+  addTiles() %>%
+  setView(
+    lng = -98.5,
+    lat = 39.5,
+    zoom = 4
+  )
+
+for (yr in 2015:2024) {
+
+  year_data <- interactive_map_data %>%
+    filter(ADMYR == yr)
+
+  map_years <- map_years %>%
+    addPolygons(
+      data = year_data,
+      group = as.character(yr),
+      fillColor = ~dominant_palette(
+        display_category
+      ),
+      fillOpacity = 0.8,
+      color = "white",
+      weight = 1,
+      popup = ~popup_text,
+      label = ~paste(
+        NAME,
+        display_category,
+        sep = ": "
+      ),
+      highlightOptions = highlightOptions(
+        weight = 3,
+        color = "#444444",
+        fillOpacity = 0.95,
+        bringToFront = TRUE
+      )
+    )
+}
+
+map_years <- map_years %>%
+  hideGroup(
+    as.character(2015:2023)
+  ) %>%
+  showGroup("2024") %>%
+  addLayersControl(
+    baseGroups = as.character(2015:2024),
+    options = layersControlOptions(
+      collapsed = FALSE
+    ),
+    position = "topright"
+  ) %>%
+  addLegend(
+    position = "bottomleft",
+    pal = dominant_palette,
+    values = names(map_colors),
+    title = "Leading Primary Substance",
+    opacity = 1
+  ) %>%
+  addScaleBar(
+    position = "bottomright"
+  ) %>%
+  setView(
+    lng = -98.5,
+    lat = 39.5,
+    zoom = 3
+  )
+
+map_years
+```
+
+The interactive map allows users to examine changes in leading primary substance categories across the entire study period rather than limiting the comparison to 2015 and 2024.
+
+The original geographic coordinates were retained for this visualization to preserve the geographic locations of the jurisdictions.
+
+Jurisdictions classified as having insufficient data, unavailable records, or tied leading categories are displayed separately to avoid assigning a leading substance category where the available information does not support one.
+
+## Interactive Percentage-Point Change Map
+
+The following interactive map examines changes in the relative share of the five major primary substance categories between 2015 and 2024.
+
+Use the selection menu to switch between substance categories.
+
+Blue represents a decrease in relative share, while burgundy represents an increase. Jurisdictions without sufficient comparable information are displayed in gray.
+
+```{r}
+#| label: interactive-change-map
+#| fig-width: 12
+#| fig-height: 8
+
+change_palette <- leaflet::colorNumeric(
+  palette = c(
+    "#4477AA",
+    "#FAF7F0",
+    "#9B3448"
+  ),
+  domain = c(
+    -change_limit,
+    change_limit
+  ),
+  na.color = "#D9D9D9"
+)
+
+interactive_change_map <- leaflet(
+  options = leafletOptions(
+    minZoom = 2,
+    maxZoom = 10
+  )
+) %>%
+addTiles() %>%
+  setView(
+    lng = -98.5,
+    lat = 39.5,
+    zoom = 4
+  )
+
+for (category in major_categories) {
+
+  category_values <- state_substance_change %>%
+    filter(
+      primary_category == category
+    ) %>%
+    mutate(
+      map_change = if_else(
+        comparable %in% TRUE,
+        percentage_point_change,
+        NA_real_
+      )
+    ) %>%
+    select(
+      STFIPS,
+      map_change
+    )
+
+  category_geometry <- us_states_clean %>%
+  sf::st_transform(5070) %>%
+  sf::st_simplify(
+    dTolerance = 1000,
+    preserveTopology = TRUE
+  ) %>%
+    left_join(
+      category_values,
+      by = "STFIPS"
+    ) %>%
+    sf::st_transform(4326) %>%
+    mutate(
+      direction = case_when(
+        is.na(map_change) ~ "Not comparable",
+        map_change > 0 ~ "Increase",
+        map_change < 0 ~ "Decrease",
+        TRUE ~ "No change"
+      ),
+      popup_text = paste0(
+        "<strong>", NAME, "</strong>",
+        "<br>Substance Category: ",
+        category,
+        "<br>Comparison: 2015–2024",
+        "<br>Direction: ",
+        direction
+      )
+    ) %>%
+    select(
+      NAME,
+      map_change,
+      popup_text,
+      geometry
+    )
+
+  interactive_change_map <-
+    interactive_change_map %>%
+    addPolygons(
+      data = category_geometry,
+      group = category,
+      fillColor = ~change_palette(
+        map_change
+      ),
+      fillOpacity = 0.85,
+      color = "white",
+      weight = 1,
+      popup = ~popup_text,
+      label = ~NAME,
+      highlightOptions = highlightOptions(
+        weight = 3,
+        color = "#444444",
+        fillOpacity = 0.95,
+        bringToFront = TRUE
+      )
+    )
+}
+
+interactive_change_map <-
+  interactive_change_map %>%
+  hideGroup(
+    setdiff(
+      major_categories,
+      "Opioids"
+    )
+  ) %>%
+  showGroup("Opioids") %>%
+  addLayersControl(
+    baseGroups = major_categories,
+    options = layersControlOptions(
+      collapsed = FALSE
+    ),
+    position = "topright"
+  ) %>%
+  addLegend(
+    position = "bottomleft",
+    pal = change_palette,
+    values = c(
+      -change_limit,
+      change_limit
+    ),
+    title = "Percentage-Point Change",
+    opacity = 1
+  ) %>%
+  addScaleBar(
+    position = "bottomright"
+  ) %>%
+  setView(
+    lng = -98.5,
+    lat = 39.5,
+    zoom = 3
+  )
+
+interactive_change_map
+
+```
+
+This visualization provides an interactive alternative to the continuous choropleth maps presented in the spatial analysis section.
+
+A shared color scale was retained across all five substance categories to allow consistent comparisons of the magnitude and direction of changes.
+
+## Interactive National Substance Trends
+
+An interactive line graph was developed to allow users to examine annual changes in the relative distribution of the five major primary substance categories.
+
+Hovering over an individual observation displays the admission year, substance category, and corresponding percentage.
+
+```{r}
+#| label: interactive-national-trends
+#| fig-width: 12
+#| fig-height: 7
+
+interactive_trend_data <- annual_substances %>%
+  filter(
+    primary_category %in% major_categories
+  ) %>%
+  mutate(
+    hover_text = paste0(
+      "Year: ", ADMYR,
+      "<br>Substance: ",
+      primary_category,
+      "<br>Admissions: ",
+      scales::comma(admissions),
+      "<br>Relative Share: ",
+      sprintf("%.2f%%", percentage)
+    )
+  )
+
+interactive_trend_plot <- ggplot(
+  interactive_trend_data,
+  aes(
+    x = ADMYR,
+    y = percentage,
+    color = primary_category,
+    group = primary_category,
+    text = hover_text
+  )
+) +
+  geom_line(linewidth = 1.2) +
+  geom_point(size = 3) +
+  scale_color_manual(
+    values = substance_colors
+  ) +
+  scale_x_continuous(
+    breaks = 2015:2024
+  ) +
+  scale_y_continuous(
+    labels = scales::label_percent(
+      scale = 1
+    )
+  ) +
+  labs(
+    title = "Interactive Primary Substance Trends",
+    x = "Admission Year",
+    y = "Percentage of Valid Admissions"
+  ) +
+  theme_research
+
+plotly::ggplotly(
+  interactive_trend_plot,
+  tooltip = "text"
+) %>%
+  plotly::layout(
+    hovermode = "closest",
+    legend = list(
+      orientation = "h",
+      x = 0,
+      y = -0.2
+    )
+  ) %>%
+  plotly::config(
+    displaylogo = FALSE,
+    responsive = TRUE
+  )
+```
+
+The interactive graph allows individual substance categories to be selected or hidden using the legend.
+
+This functionality provides an opportunity to examine specific substance trends without the visual interference of other categories.
+
+## Interactive Regional Trends
+
+Regional differences can also be explored through interactive visualizations.
+
+The following graph compares annual trends in the five major primary substance categories across the four Census regions.
+
+```{r}
+#| label: interactive-regional-trends
+#| fig-width: 13
+#| fig-height: 9
+
+interactive_regional_data <- regional_major %>%
+  mutate(
+    hover_text = paste0(
+      "Region: ", census_region,
+      "<br>Year: ", ADMYR,
+      "<br>Substance: ",
+      primary_category,
+      "<br>Relative Share: ",
+      sprintf("%.2f%%", percentage)
+    )
+  )
+
+interactive_regional_plot <- ggplot(
+  interactive_regional_data,
+  aes(
+    x = ADMYR,
+    y = percentage,
+    color = primary_category,
+    group = primary_category,
+    text = hover_text
+  )
+) +
+  geom_line(linewidth = 1.1) +
+  geom_point(size = 2.5) +
+  facet_wrap(
+    ~ census_region,
+    ncol = 2
+  ) +
+  scale_color_manual(
+    values = substance_colors
+  ) +
+  scale_x_continuous(
+    breaks = seq(2015, 2024, 2)
+  ) +
+  scale_y_continuous(
+    labels = scales::label_percent(
+      scale = 1
+    )
+  ) +
+  labs(
+    title = "Interactive Regional Substance Trends",
+    x = "Admission Year",
+    y = "Percentage of Valid Admissions"
+  ) +
+  theme_research
+
+plotly::ggplotly(
+  interactive_regional_plot,
+  tooltip = "text"
+) %>%
+  plotly::layout(
+    hovermode = "closest",
+    legend = list(
+      orientation = "h",
+      x = 0,
+      y = -0.15
+    )
+  ) %>%
+  plotly::config(
+    displaylogo = FALSE,
+    responsive = TRUE
+  )
+```
+
+The interactive regional comparison provides a more detailed representation of the differences observed across the Northeast, Midwest, South, and West.
+
+Users can examine individual annual observations and compare changes across geographic regions.
+
+## Interactive Jurisdiction-Level Comparison Table
+
+The following table summarizes changes in leading primary substance categories between 2015 and 2024.
+
+The search function allows users to locate individual states or filter the table according to substance category and change classification.
+
+```{r}
+#| label: interactive-dominant-table
+
+dominant_display <- dominant_change %>%
+  transmute(
+    Jurisdiction = NAME,
+    Abbreviation = STUSPS,
+    `2015 Leading Category` = year_2015,
+    `2024 Leading Category` = year_2024,
+    `Change Classification` = change_status
+  ) %>%
+  arrange(Jurisdiction)
+
+DT::datatable(
+  dominant_display,
+  rownames = FALSE,
+  filter = "top",
+  caption = paste(
+    "Comparison of leading primary",
+    "substance categories by jurisdiction."
+  ),
+  options = list(
+    pageLength = 10,
+    lengthMenu = c(10, 25, 50),
+    autoWidth = TRUE,
+    scrollX = TRUE
+  )
+) %>%
+  DT::formatStyle(
+    "Change Classification",
+    backgroundColor = DT::styleEqual(
+      c(
+        "Changed",
+        "Unchanged",
+        "Not comparable",
+        "Tie"
+      ),
+      c(
+        "#F5D9DF",
+        "#D9EDE4",
+        "#EEEEEE",
+        "#FFF0C9"
+      )
+    ),
+    color = "#243447"
+  )
+```
+
+The interactive table complements the geographic maps by providing a searchable representation of jurisdiction-level classifications.
+
+It also allows users to identify jurisdictions that maintained their leading substance category, experienced a change, or could not be compared due to limitations in the available data.
+
+## Interactive National Change Summary
+
+```{r}
+#| label: interactive-national-change-table
+
+national_change_display <- substance_change %>%
+  transmute(
+    `Substance Category` = primary_category,
+    `2015 (%)` = year_2015,
+    `2024 (%)` = year_2024,
+    `Percentage-Point Change` =
+      percentage_point_change
+  ) %>%
+  arrange(
+    desc(`Percentage-Point Change`)
+  )
+
+DT::datatable(
+  national_change_display,
+  rownames = FALSE,
+  options = list(
+    pageLength = 8,
+    dom = "t",
+    autoWidth = TRUE,
+    scrollX = TRUE
+  )
+) %>%
+  DT::formatRound(
+    columns = c(
+      "2015 (%)",
+      "2024 (%)",
+      "Percentage-Point Change"
+    ),
+    digits = 2
+  ) %>%
+  DT::formatStyle(
+    "Percentage-Point Change",
+    color = DT::styleInterval(
+      0,
+      c(
+        "#4477AA",
+        "#9B3448"
+      )
+    ),
+    fontWeight = "bold"
+  )
+```
+
+## Interpretation of Interactive Findings
+
+The interactive visualizations provide additional opportunities to explore the geographic and temporal patterns identified throughout the analysis.
+
+Rather than introducing separate analytical methods, these visualizations present the previously calculated results in a format that supports more detailed exploration.
+
+The ability to examine individual years and jurisdictions is particularly useful when interpreting geographic variation. National trends may provide an overall understanding of changes in treatment admission composition, but interactive geographic exploration demonstrates how those patterns differ across individual areas.
+
+These visualizations also emphasize the importance of recognizing limitations in geographic coverage and substance reporting completeness when interpreting the results.
+
+# Data Quality Assessment
+
+Although the previous analyses identified several temporal and geographic patterns in reported substance use among pregnant treatment admissions, the interpretation of these findings depends on the quality and completeness of the underlying data.
+
+Changes in reporting practices may influence observed substance distributions, particularly when comparing jurisdictions or examining trends across multiple years.
+
+To better understand these limitations, additional analyses were conducted to evaluate pregnancy status reporting, primary substance completeness, and the availability of secondary and tertiary substance information.
+
+## Pregnancy Status Reporting Completeness
+
+Pregnancy status reporting completeness was calculated among admissions recorded as female within the geographic study area.
+
+The percentage was calculated by dividing the number of admissions with a known pregnancy status by the total number of admissions recorded as female.
+
+```{r}
+#| label: fig-pregnancy-reporting-quality
+#| fig-cap: "Annual completeness of pregnancy status reporting among admissions recorded as female."
+#| fig-width: 12
+#| fig-height: 6
+
+ggplot(
+  annual_reporting_quality,
+  aes(
+    x = ADMYR,
+    y = reporting_completeness
+  )
+) +
+  geom_line(
+    color = "#4477AA",
+    linewidth = 1.2
+  ) +
+  geom_point(
+    color = "#4477AA",
+    size = 3
+  ) +
+  geom_text(
+    aes(
+      label = sprintf(
+        "%.1f%%",
+        reporting_completeness
+      )
+    ),
+    vjust = -1,
+    size = 3.5
+  ) +
+  scale_x_continuous(
+    breaks = 2015:2024
+  ) +
+  scale_y_continuous(
+    labels = scales::label_percent(
+      scale = 1
+    ),
+    limits = c(0, 100)
+  ) +
+  labs(
+    title = "Pregnancy Status Reporting Completeness",
+    subtitle = "Admissions recorded as female with a known pregnancy status",
+    x = "Admission Year",
+    y = "Reporting Completeness",
+    caption = "Source: SAMHSA TEDS-A, 2015–2024"
+  ) +
+  theme_research
+```
+
+Pregnancy status reporting completeness remained relatively high throughout the study period, although variation was observed across individual years.
+
+Reporting completeness reached approximately 93.3% in 2019 before declining to approximately 86.9% in 2024.
+
+This decline is important because admissions with unknown pregnancy status could not be reliably included in the primary study population.
+
+Consequently, the recorded number of pregnant treatment admissions may not fully represent all pregnant individuals entering treatment.
+
+## Annual Pregnancy Status Reporting Summary
+
+```{r}
+#| label: tbl-pregnancy-reporting-quality
+#| tbl-cap: "Annual pregnancy status reporting completeness."
+
+annual_reporting_quality %>%
+  transmute(
+    Year = ADMYR,
+    `Female Admissions` = scales::comma(
+      female_admissions
+    ),
+    `Known Pregnancy Status` = scales::comma(
+      known_pregnancy_status
+    ),
+    `Unknown Pregnancy Status` = scales::comma(
+      unknown_pregnancy_status
+    ),
+    `Reporting Completeness (%)` = round(
+      reporting_completeness,
+      2
+    )
+  ) %>%
+  knitr::kable()
+```
+
+The pregnancy status completeness assessment was restricted to admissions recorded as female to maintain consistency between the numerator and denominator.
+
+A small number of historical admissions contained an verified pregnancy status but an unknown recorded sex. These admissions were retained in the primary pregnancy-based analytical cohort but excluded from the female-specific reporting completeness calculation.
+
+This distinction was maintained to avoid unnecessarily excluding records with an verified pregnancy status while preserving a consistent denominator for the reporting quality assessment.
+
+## Substance Reporting Completeness
+
+The completeness of primary, secondary, and tertiary substance information was examined separately to identify changes in the availability of substance-related information throughout the study period.
+
+```{r}
+#| label: fig-substance-reporting-quality
+#| fig-cap: "Annual percentages of unknown primary, secondary, and tertiary substance information."
+#| fig-width: 12
+#| fig-height: 7
+
+substance_quality_long <- substance_reporting_quality %>%
+  select(
+    ADMYR,
+    unknown_primary_pct,
+    unknown_secondary_pct,
+    unknown_tertiary_pct
+  ) %>%
+  pivot_longer(
+    cols = -ADMYR,
+    names_to = "substance_field",
+    values_to = "percentage"
+  ) %>%
+  mutate(
+    substance_field = recode(
+      substance_field,
+      "unknown_primary_pct" = "Primary substance",
+      "unknown_secondary_pct" = "Secondary substance",
+      "unknown_tertiary_pct" = "Tertiary substance"
+    )
+  )
+
+ggplot(
+  substance_quality_long,
+  aes(
+    x = ADMYR,
+    y = percentage,
+    color = substance_field,
+    group = substance_field
+  )
+) +
+  geom_line(linewidth = 1.2) +
+  geom_point(size = 3) +
+  scale_color_manual(
+    values = c(
+      "Primary substance" = "#9B3448",
+      "Secondary substance" = "#4477AA",
+      "Tertiary substance" = "#E69F00"
+    )
+  ) +
+  scale_x_continuous(
+    breaks = 2015:2024
+  ) +
+  scale_y_continuous(
+    labels = scales::label_percent(
+      scale = 1
+    )
+  ) +
+  labs(
+    title = "Changes in Substance Reporting Completeness",
+    subtitle = "Percentage of admissions with unknown substance information",
+    x = "Admission Year",
+    y = "Percentage With Unknown Information",
+    caption = "Source: SAMHSA TEDS-A, 2015–2024"
+  ) +
+  theme_research
+```
+
+Unknown primary substance information accounted for less than 1% of pregnant treatment admissions between 2015 and 2018.
+
+However, the proportion of admissions with unknown primary substance information increased during the latter portion of the study period.
+
+Approximately 31.7% of pregnant treatment admissions contained unknown primary substance information in 2023, followed by approximately 25.6% in 2024.
+
+This represents a substantial change in the completeness of the primary substance variable and introduces an important limitation when comparing substance composition across years.
+
+Although the primary substance composition analysis excluded unknown values, this approach does not eliminate potential bias if admissions with missing information differ systematically from admissions with identified primary substances.
+
+## Annual Substance Reporting Quality Summary
+
+```{r}
+#| label: tbl-substance-reporting-quality
+#| tbl-cap: "Annual substance reporting quality indicators."
+
+substance_reporting_quality %>%
+  transmute(
+    Year = ADMYR,
+    `Total Admissions` = scales::comma(
+      total_admissions
+    ),
+    `Unknown Primary (%)` = round(
+      unknown_primary_pct,
+      2
+    ),
+    `Unknown Secondary (%)` = round(
+      unknown_secondary_pct,
+      2
+    ),
+    `Unknown Tertiary (%)` = round(
+      unknown_tertiary_pct,
+      2
+    ),
+    `Incomplete Information (%)` = round(
+      incomplete_pct,
+      2
+    ),
+    `Multiple Substances (%)` = round(
+      multiple_substance_pct,
+      2
+    )
+  ) %>%
+  knitr::kable()
+```
+
+The reporting quality assessment demonstrates that changes in data completeness were not consistent across the three substance variables.
+
+While unknown primary substance information increased substantially, unknown secondary and tertiary substance information generally declined during the latter portion of the study period.
+
+These contrasting patterns suggest that changes in the availability or recording of individual substance fields may have influenced the classification of substance use patterns.
+
+The available data do not establish the specific administrative or reporting practices responsible for these changes.
+
+## Multiple-Substance Reporting and Data Completeness
+
+To further investigate the observed decline in multiple-substance reporting, the proportion of admissions classified as involving multiple substances was compared with the proportion containing incomplete substance information.
+
+```{r}
+#| label: fig-poly-reporting-comparison
+#| fig-cap: "Comparison of multiple-substance reporting and incomplete substance information."
+#| fig-width: 12
+#| fig-height: 7
+
+poly_quality_comparison <- substance_reporting_quality %>%
+  select(
+    ADMYR,
+    multiple_substance_pct,
+    incomplete_pct,
+    unknown_primary_pct
+  ) %>%
+  pivot_longer(
+    cols = -ADMYR,
+    names_to = "indicator",
+    values_to = "percentage"
+  ) %>%
+  mutate(
+    indicator = recode(
+      indicator,
+      "multiple_substance_pct" =
+        "Multiple reported substances",
+      "incomplete_pct" =
+        "Incomplete substance information",
+      "unknown_primary_pct" =
+        "Unknown primary substance"
+    )
+  )
+
+ggplot(
+  poly_quality_comparison,
+  aes(
+    x = ADMYR,
+    y = percentage,
+    color = indicator,
+    group = indicator
+  )
+) +
+  geom_line(linewidth = 1.2) +
+  geom_point(size = 3) +
+  scale_color_manual(
+    values = c(
+      "Multiple reported substances" = "#39866C",
+      "Incomplete substance information" = "#E69F00",
+      "Unknown primary substance" = "#9B3448"
+    )
+  ) +
+  scale_x_continuous(
+    breaks = 2015:2024
+  ) +
+  scale_y_continuous(
+    labels = scales::label_percent(
+      scale = 1
+    )
+  ) +
+  labs(
+    title = "Multiple-Substance Reporting and Data Completeness",
+    subtitle = "Comparison of annual reporting quality indicators",
+    x = "Admission Year",
+    y = "Percentage of Pregnant Admissions",
+    caption = "Source: SAMHSA TEDS-A, 2015–2024"
+  ) +
+  theme_research
+```
+
+The comparison demonstrates that the decline in multiple-substance reporting occurred alongside an increase in incomplete substance information.
+
+Between 2022 and 2023, the proportion of admissions classified as involving multiple reported substances declined from approximately 51.9% to 34.1%.
+
+During the same period, unknown primary substance information increased from approximately 9.8% to 31.7%.
+
+The timing of these changes suggests that reporting completeness may have contributed to the observed decline in multiple-substance classification.
+
+However, the descriptive nature of this analysis does not establish a causal relationship between the two patterns.
+
+Additionally, these reporting quality indicators are not mutually exclusive. An admission may contain multiple identified substances while also having incomplete information in another substance field.
+
+## Geographic Differences in Primary Substance Reporting
+
+To determine whether incomplete primary substance information was distributed uniformly across the United States, reporting completeness was examined at the jurisdiction level.
+
+For this exploratory visualization, jurisdictions with fewer than 20 recorded pregnant admissions were excluded from the percentage display to reduce the influence of very small denominators.
+
+This analytical threshold is not a formal disclosure standard or a guarantee of statistical reliability.
+
+```{r}
+#| label: primary-quality-map-setup
+#| include: false
+
+make_quality_map <- function(year) {
+
+  quality_data <- state_primary_quality %>%
+    filter(ADMYR == year) %>%
+    mutate(
+      display_unknown = if_else(
+        total_admissions >= 20,
+        unknown_primary_pct,
+        NA_real_
+      )
+    ) %>%
+    select(
+      STFIPS,
+      display_unknown
+    )
+
+  quality_map <- us_states_clean %>%
+    left_join(
+      quality_data,
+      by = "STFIPS"
+    ) %>%
+    tigris::shift_geometry(
+      position = "below",
+      preserve_area = FALSE
+    )
+
+  ggplot(quality_map) +
+    geom_sf(
+      aes(fill = display_unknown),
+      color = "white",
+      linewidth = 0.3
+    ) +
+    scale_fill_viridis_c(
+      option = "magma",
+      direction = -1,
+      limits = c(0, 100),
+      labels = scales::label_percent(
+        scale = 1
+      ),
+      na.value = "#D9D9D9",
+      name = "Unknown primary substance"
+    ) +
+    labs(
+      title = paste(
+        "Primary Substance Reporting:",
+        year
+      ),
+      subtitle = "Percentage of pregnant admissions with unknown primary substance",
+      caption = "Gray: unavailable data or fewer than 20 admissions"
+    ) +
+    theme_map +
+    theme(
+      legend.title = element_text(
+        size = 10
+      )
+    )
+}
+```
+
+### Geographic Reporting Quality in 2015
+
+```{r}
+#| label: fig-primary-quality-2015
+#| fig-cap: "Geographic distribution of unknown primary substance information in 2015."
+#| fig-width: 12
+#| fig-height: 8
+
+make_quality_map(2015)
+```
+
+### Geographic Reporting Quality in 2024
+
+```{r}
+#| label: fig-primary-quality-2024
+#| fig-cap: "Geographic distribution of unknown primary substance information in 2024."
+#| fig-width: 12
+#| fig-height: 8
+
+make_quality_map(2024)
+```
+
+### Geographic Reporting Quality Comparison
+
+```{r}
+#| label: fig-primary-quality-comparison
+#| fig-cap: "Comparison of geographic primary substance reporting completeness in 2015 and 2024."
+#| fig-width: 15
+#| fig-height: 8
+
+(
+  make_quality_map(2015) +
+  make_quality_map(2024)
+) +
+  patchwork::plot_layout(
+    ncol = 2,
+    guides = "collect"
+  ) +
+  patchwork::plot_annotation(
+    title = "Geographic Changes in Primary Substance Reporting",
+    subtitle = "Comparison between 2015 and 2024"
+  ) &
+  theme(
+    legend.position = "bottom"
+  )
+```
+
+The geographic reporting quality maps demonstrate that unknown primary substance information was not distributed uniformly across jurisdictions.
+
+While many jurisdictions maintained relatively complete primary substance reporting, substantial concentrations of missing information were observed in particular geographic areas.
+
+Arizona and Oregon were especially notable during the latter portion of the study period.
+
+These geographic differences are important because jurisdictions with large numbers of admissions may substantially influence national and regional estimates when a large proportion of their records contain unknown primary substance information.
+
+## Case Study: Arizona and Oregon
+
+Arizona and Oregon were examined more closely because both jurisdictions contributed substantial numbers of admissions with unknown primary substance information during 2023 and 2024.
+
+```{r}
+#| label: fig-arizona-oregon-quality
+#| fig-cap: "Primary substance reporting completeness in Arizona and Oregon."
+#| fig-width: 12
+#| fig-height: 7
+
+az_or_quality <- state_primary_quality %>%
+  filter(
+    STUSPS %in% c("AZ", "OR")
+  ) %>%
+  select(
+    ADMYR,
+    NAME,
+    total_admissions,
+    unknown_primary_pct
+  ) %>%
+  tidyr::complete(
+    NAME,
+    ADMYR = 2015:2024
+  ) %>%
+  mutate(
+    display_unknown = if_else(
+      total_admissions >= 20,
+      unknown_primary_pct,
+      NA_real_
+    )
+  )
+
+ggplot(
+  az_or_quality,
+  aes(
+    x = ADMYR,
+    y = display_unknown,
+    color = NAME,
+    group = NAME
+  )
+) +
+  geom_line(linewidth = 1.2) +
+  geom_point(size = 3) +
+  scale_color_manual(
+    values = c(
+      "Arizona" = "#9B3448",
+      "Oregon" = "#4477AA"
+    )
+  ) +
+  scale_x_continuous(
+    breaks = 2015:2024
+  ) +
+  scale_y_continuous(
+    labels = scales::label_percent(
+      scale = 1
+    ),
+    limits = c(0, 100)
+  ) +
+  labs(
+    title = "Primary Substance Reporting in Arizona and Oregon",
+    subtitle = "Percentage of pregnant admissions with unknown primary substance",
+    x = "Admission Year",
+    y = "Unknown Primary Substance (%)",
+    caption = "Gaps indicate unavailable data or insufficient admissions."
+  ) +
+  theme_research
+```
+
+```{r}
+#| label: tbl-arizona-oregon-quality
+#| tbl-cap: "Recent primary substance reporting quality in Arizona and Oregon."
+
+state_primary_quality %>%
+  filter(
+    STUSPS %in% c("AZ", "OR"),
+    ADMYR %in% 2023:2024
+  ) %>%
+  arrange(
+    NAME,
+    ADMYR
+  ) %>%
+  transmute(
+    Jurisdiction = NAME,
+    Year = ADMYR,
+    `Total Pregnant Admissions` = scales::comma(
+      total_admissions
+    ),
+    `Unknown Primary Substance` = scales::comma(
+      unknown_primary
+    ),
+    `Unknown Primary (%)` = round(
+      unknown_primary_pct,
+      2
+    )
+  ) %>%
+  knitr::kable()
+```
+
+In 2023, approximately 50.2% of pregnant treatment admissions in Arizona contained unknown primary substance information. This percentage declined to approximately 32.1% in 2024 but remained substantial.
+
+Oregon demonstrated an even greater degree of missing primary substance information, with approximately 98.3% of pregnant treatment admissions containing unknown primary substance information in 2023 and approximately 98.2% in 2024.
+
+These findings do not indicate that pregnant individuals in these jurisdictions were less likely to use substances. Instead, they demonstrate that the primary substance variable was unavailable for a substantial proportion of recorded treatment admissions.
+
+The geographic concentration of missing information also provides important context for interpreting the contrasting patterns observed in the Western Census region.
+
+## Contribution to National Missing Information
+
+```{r}
+#| label: fig-missing-contribution
+#| fig-cap: "Contribution of Arizona and Oregon to national unknown primary substance records."
+#| fig-width: 11
+#| fig-height: 6
+
+missing_contribution <- state_primary_quality %>%
+  filter(
+    ADMYR %in% 2023:2024
+  ) %>%
+  mutate(
+    reporting_group = case_when(
+      STUSPS == "AZ" ~ "Arizona",
+      STUSPS == "OR" ~ "Oregon",
+      TRUE ~ "All other jurisdictions"
+    )
+  ) %>%
+  group_by(
+    ADMYR,
+    reporting_group
+  ) %>%
+  summarise(
+    unknown_admissions = sum(
+      unknown_primary,
+      na.rm = TRUE
+    ),
+    .groups = "drop"
+  ) %>%
+  group_by(ADMYR) %>%
+  mutate(
+    proportion = unknown_admissions /
+      sum(unknown_admissions)
+  ) %>%
+  ungroup()
+
+ggplot(
+  missing_contribution,
+  aes(
+    x = factor(ADMYR),
+    y = proportion,
+    fill = reporting_group
+  )
+) +
+  geom_col(
+    width = 0.6,
+    color = "white",
+    linewidth = 0.4
+  ) +
+  geom_text(
+    aes(
+      label = scales::percent(
+        proportion,
+        accuracy = 0.1
+      )
+    ),
+    position = position_stack(
+      vjust = 0.5
+    ),
+    color = "white",
+    fontface = "bold",
+    size = 4
+  ) +
+  scale_fill_manual(
+    values = c(
+      "Arizona" = "#9B3448",
+      "Oregon" = "#4477AA",
+      "All other jurisdictions" = "#777777"
+    )
+  ) +
+  scale_y_continuous(
+    labels = scales::label_percent()
+  ) +
+  labs(
+    title = "Geographic Concentration of Missing Information",
+    subtitle = "Distribution of unknown primary substance records",
+    x = "Admission Year",
+    y = "Share of National Unknown Primary Substance Records",
+    caption = "Source: SAMHSA TEDS-A, 2023–2024"
+  ) +
+  theme_research
+```
+
+```{r}
+#| label: tbl-missing-contribution
+#| tbl-cap: "Combined contribution of Arizona and Oregon to unknown primary substance records."
+
+missing_contribution %>%
+  group_by(ADMYR) %>%
+  summarise(
+    `National Unknown Primary Records` = sum(
+      unknown_admissions
+    ),
+    `Arizona and Oregon Unknown Records` = sum(
+      unknown_admissions[
+        reporting_group %in% c(
+          "Arizona",
+          "Oregon"
+        )
+      ]
+    ),
+    `Combined Contribution (%)` = round(
+      100 * sum(
+        proportion[
+          reporting_group %in% c(
+            "Arizona",
+            "Oregon"
+          )
+        ]
+      ),
+      2
+    ),
+    .groups = "drop"
+  ) %>%
+  rename(
+    Year = ADMYR
+  ) %>%
+  knitr::kable()
+```
+
+Arizona and Oregon collectively accounted for approximately 95% of unknown primary substance records in 2024.
+
+This finding demonstrates that the national increase in missing primary substance information was heavily concentrated within particular geographic jurisdictions rather than being distributed evenly across the United States.
+
+Consequently, the exclusion of unknown primary substance records may have disproportionately affected the representation of these jurisdictions within the substance composition analysis.
+
+Although the earlier sensitivity analysis accounted for differences in geographic reporting availability, it did not fully address differences in substance reporting completeness within represented jurisdictions.
+
+# Study Limitations
+
+Several limitations must be considered when interpreting the findings of this research.
+
+## Treatment Admissions Rather Than Population Prevalence
+
+TEDS-A represents recorded substance use treatment admissions rather than a representative sample of all pregnant individuals within the United States.
+
+Individuals who use substances but do not enter treatment are not represented in the same manner as individuals who receive treatment through reporting facilities.
+
+Therefore, the findings cannot be used to estimate the prevalence of substance use during pregnancy within the general population.
+
+Additionally, treatment admissions represent episodes of treatment rather than necessarily representing unique individuals. An individual may contribute more than one admission record during the study period.
+
+## Geographic Reporting Differences
+
+Not all jurisdictions contributed treatment admission records during every year of the study period.
+
+Differences in state reporting systems, treatment program participation, administrative practices, and treatment accessibility may influence the geographic distribution of recorded admissions.
+
+The sensitivity analysis restricted the dataset to consistently represented jurisdictions to evaluate the influence of geographic coverage. However, consistent geographic representation does not guarantee consistent reporting practices.
+
+## Missing Substance Information
+
+The substantial increase in unknown primary substance information during 2023 and 2024 represents an important limitation.
+
+Although admissions with unknown primary substances were excluded from the primary substance composition analysis, their exclusion may introduce selection bias if missing information is associated with particular substances or patient characteristics.
+
+The concentration of missing information in Arizona and Oregon further complicates comparisons involving the Western United States.
+
+## Multiple-Substance Classification
+
+The classification of multiple-substance involvement was based on the primary, secondary, and tertiary substance variables available within TEDS-A.
+
+These variables do not necessarily capture every substance used by an individual.
+
+Consequently, admissions classified as involving a single reported substance may not reflect the complete substance use history of the individual.
+
+Similarly, changes in the completeness of substance reporting may influence the proportion of admissions classified as involving multiple substances.
+
+## Geographic Aggregation
+
+The spatial analysis was conducted at the jurisdiction level rather than at the county, community, or individual level.
+
+Although state-level analysis provides a useful overview of geographic patterns, it may conceal substantial variation within individual jurisdictions.
+
+Furthermore, geographic associations identified at the state level cannot automatically be applied to individual patients.
+
+## Descriptive Nature of the Analysis
+
+This research utilized descriptive statistical and geospatial techniques to examine temporal and geographic patterns.
+
+The analysis did not establish causal relationships between substance use treatment admission patterns and socioeconomic conditions, healthcare policies, treatment availability, or other potential contributing factors.
+
+Formal spatial autocorrelation and statistical significance testing were not conducted.
+
+Consequently, geographic patterns identified within this study should be interpreted as descriptive observations rather than statistically confirmed spatial clusters.
+
+## Maternal and Infant Health Outcomes
+
+Although substance use during pregnancy may have important implications for maternal and infant health, the dataset used in this research does not directly establish pregnancy or infant health outcomes.
+
+The analysis did not examine maternal mortality, infant mortality, neonatal abstinence syndrome, birth weight, or other clinical outcomes.
+
+Additional datasets would be required to investigate relationships between substance use treatment admissions and these health outcomes.
+
+## Overall Interpretation
+
+Despite these limitations, the study provides a descriptive examination of temporal and geographic changes in reported substance use among pregnant treatment admissions.
+
+The inclusion of geographic coverage assessments, sensitivity analyses, and reporting quality evaluations provides additional context for interpreting the observed findings.
+
+Rather than treating the available data as a complete representation of substance use during pregnancy, this research emphasizes both the patterns that can be identified and the limitations associated with interpreting administrative treatment admission records.
+
+# Discussion
+
+The purpose of this research was to examine how reported substance use patterns among pregnant individuals admitted to substance use treatment changed across the United States between 2015 and 2024 and identify spatial trends at the jurisdiction level.
+
+Through the integration of descriptive statistics, temporal comparisons, geographic visualization, and sensitivity analyses, this study identified several changes in the composition of reported substance use among pregnant treatment admissions.
+
+One of the most prominent findings was the declining relative share of opioids alongside the increasing representation of other stimulants and alcohol. However, these changes were not distributed uniformly across the United States. Regional differences and substantial variation in reporting completeness demonstrate that the observed patterns are more complex than the national trends initially suggest.
+
+## Changes in Primary Substance Composition
+
+Throughout the study period, opioids remained the most frequently reported primary substance category overall, accounting for approximately 43.1% of admissions with an identified primary substance.
+
+Despite maintaining this position, the relative share of opioids declined by approximately 10.8 percentage points between 2015 and 2024. In comparison, other stimulants increased by approximately 7.85 percentage points, while alcohol increased by approximately 6.18 percentage points.
+
+These findings suggest that the composition of substance use treatment admissions among pregnant individuals has shifted over time. Although opioids continue to represent a substantial portion of treatment admissions, the increasing representation of other substances demonstrates the importance of considering a broader range of substance-related treatment needs.
+
+Previous research has also identified changes in the substances associated with treatment admissions during pregnancy. [Jones et al. (2024)](https://pubmed.ncbi.nlm.nih.gov/39151797/) examined TEDS-A records between 1995 and 2021 and identified long-term increases in the representation of methamphetamine and opioids among pregnant treatment admissions.
+
+The increasing representation of other stimulants observed in the present study is consistent with the broader concerns regarding methamphetamine-related treatment needs identified in previous research.
+
+However, the decline in opioid representation observed between 2015 and 2024 differs from the long-term increase identified by Jones et al. (2024). These findings are not necessarily contradictory because the studies examine different time periods, substance classifications, and analytical denominators.
+
+By incorporating more recent treatment admission records, the present study provides an updated descriptive perspective on how the composition of identified primary substances has continued to change.
+
+## Geographic and Regional Differences
+
+The spatial analysis demonstrated that changes in primary substance composition varied considerably across the United States.
+
+Although opioids represented the leading primary substance category in 27 jurisdictions in 2024, other stimulants represented the leading category in 14 jurisdictions.
+
+Furthermore, ten jurisdictions experienced a change in their leading primary substance category between 2015 and 2024.
+
+These findings demonstrate that national trends do not necessarily reflect the experiences of individual geographic areas.
+
+One of the most notable findings was the difference between the Western United States and the remaining Census regions. While the Northeast, Midwest, and South experienced declines in the relative share of opioids, the Western region experienced an increase.
+
+Similarly, other stimulants increased substantially in the Midwest and South but declined in the Western region.
+
+These contrasting patterns remained present when restricting the analysis to jurisdictions represented throughout the entire study period.
+
+The persistence of these differences suggests that geographic reporting availability alone does not fully explain the observed regional patterns. However, substantial differences in substance reporting completeness, particularly within Arizona and Oregon, limit the conclusions that can be drawn.
+
+Previous research examining [state-level prenatal substance use policies and treatment admissions](https://pubmed.ncbi.nlm.nih.gov/30472535/) identified associations between different policy approaches and the representation of pregnant individuals within substance use treatment facilities.
+
+This research provides important context for interpreting geographic variation because treatment admissions may be influenced by state policies and referral pathways in addition to underlying substance use behaviors.
+
+Although the present study did not directly incorporate state policy variables, the findings demonstrate the potential value of including these factors in future spatial analyses.
+
+## Changes in Cannabis and Alcohol Representation
+
+Cannabis experienced an overall decline of approximately 4.8 percentage points in its relative share of identified primary substance admissions between 2015 and 2024.
+
+Despite this national decline, the jurisdiction-level analysis identified increases in cannabis representation in several geographic areas.
+
+Previous research examining [trends in cannabis use disorder admissions among pregnant women](https://pubmed.ncbi.nlm.nih.gov/39716832/) identified fluctuations in treatment admissions between 2000 and 2021, including a decline following a peak in 2018.
+
+Although the classification of cannabis-related admissions differs between the two studies, these findings provide additional context for understanding the temporal variation observed in the present analysis.
+
+Alcohol demonstrated a different pattern, increasing by approximately 6.18 percentage points nationally. Increases in its relative share were also observed across 30 comparable jurisdictions.
+
+Research examining [pregnancy-specific alcohol policies and substance use treatment admissions](https://pubmed.ncbi.nlm.nih.gov/37623929/) identified relationships between certain policy approaches and the number of alcohol-related treatment admissions among pregnant individuals.
+
+These findings emphasize that changes in treatment admission patterns may reflect differences in treatment referral and policy environments rather than changes in substance use prevalence alone.
+
+The increasing representation of alcohol within the present study highlights the importance of continuing to examine substances beyond opioids when evaluating substance use treatment needs during pregnancy.
+
+## Multiple-Substance Reporting
+
+Another important finding was the relatively high proportion of pregnant treatment admissions involving multiple reported substances.
+
+Across the entire study period, approximately 52.8% of admissions included more than one reported substance. This finding demonstrates that examining only the primary substance may overlook additional complexities associated with substance use treatment during pregnancy.
+
+However, the proportion of admissions classified as involving multiple reported substances declined substantially during the final years of the study period.
+
+Initially, this pattern appeared to suggest a reduction in multiple-substance involvement. Further examination of the reporting quality indicators revealed that this decline occurred alongside a substantial increase in unknown primary substance information.
+
+The relationship between these patterns illustrates the importance of evaluating data completeness before interpreting changes in substance reporting.
+
+Although multiple-substance reporting declined, the available information does not establish whether the underlying frequency of multiple-substance use decreased among pregnant individuals entering treatment.
+
+This distinction is particularly important when working with administrative datasets because changes in how information is collected or reported may influence analytical classifications.
+
+## Geographic Concentration of Missing Information
+
+One of the more unexpected findings of this research was the geographic concentration of unknown primary substance information.
+
+Rather than being distributed relatively evenly throughout the United States, a substantial portion of unknown primary substance records originated from Arizona and Oregon during 2023 and 2024.
+
+In 2024, these two jurisdictions collectively accounted for approximately 95% of national unknown primary substance records.
+
+This finding has important implications for interpreting both national and regional comparisons.
+
+Because admissions with unknown primary substances were excluded from the substance composition analysis, jurisdictions with substantial missing information contributed fewer identified primary substance records relative to their overall admission totals.
+
+Consequently, the resulting substance distributions may not fully represent the composition of all recorded pregnant treatment admissions within these jurisdictions.
+
+The geographic concentration of missing information also provides important context for the contrasting patterns observed in the Western region.
+
+However, the available analysis cannot establish whether missing primary substance information caused the regional differences. Additional investigation into state-level reporting practices would be necessary to determine the extent to which these patterns reflect reporting changes or differences in underlying treatment admissions.
+
+## Implications for Maternal Health and Substance Use Treatment
+
+Although this research does not directly examine maternal or infant health outcomes, the findings have potential relevance to the broader discussion surrounding substance use treatment during pregnancy.
+
+The changing composition of primary substances suggests that treatment programs may need to consider a wider range of substance-related needs rather than focusing exclusively on opioids.
+
+The geographic variation observed throughout the study also demonstrates that treatment needs may differ across states and regions.
+
+Previous research examining [geographic disparities in pharmacotherapy among pregnant individuals receiving opioid use disorder treatment](https://pubmed.ncbi.nlm.nih.gov/29706175/) identified regional differences in the receipt of treatment medications.
+
+These findings provide additional context for understanding why geographic differences in treatment admissions may be important beyond the distribution of individual substances.
+
+Understanding regional treatment admission patterns may help guide future investigations into healthcare accessibility, treatment availability, and the resources available to pregnant individuals seeking substance use treatment.
+
+However, treatment admission records should not be used independently to determine which geographic areas have the greatest unmet treatment needs.
+
+A jurisdiction with relatively few recorded admissions may have lower treatment demand, limited treatment accessibility, incomplete reporting, or other circumstances not captured within the dataset.
+
+Therefore, administrative treatment data are most useful when interpreted alongside additional demographic, healthcare, and socioeconomic information.
+
+## Significance of the Geospatial Approach
+
+The integration of geocomputation techniques was an important component of this research.
+
+National descriptive statistics provided an overall understanding of temporal changes, while geographic attribute joins and choropleth maps demonstrated how those changes varied across jurisdictions.
+
+Categorical choropleth maps were particularly useful for identifying the leading primary substance category within individual jurisdictions. In comparison, continuous choropleth maps provided information about the direction and magnitude of changes in relative substance composition.
+
+Regional aggregation provided an additional level of analysis that helped identify broader geographic differences.
+
+Interactive visualizations further improved the accessibility of the findings by allowing users to explore individual years, jurisdictions, and substance categories.
+
+Without incorporating geographic analysis, the contrasting patterns observed in the Western United States and the geographic concentration of missing primary substance information may have been less apparent.
+
+The results demonstrate how geocomputation can be utilized not only to visualize public health data but also to identify limitations within the data itself.
+
+# Future Research
+
+The findings of this study provide several opportunities for future research involving maternal health, substance use treatment, and geographic disparities.
+
+## Incorporating Additional Health Datasets
+
+Future research could incorporate data from the Centers for Disease Control and Prevention, including natality and fetal mortality datasets.
+
+These datasets may provide additional information regarding maternal characteristics, pregnancy outcomes, birth weight, and infant health indicators, depending on variable availability.
+
+Combining jurisdiction-level summaries from these sources with treatment admission data could provide an opportunity to examine whether geographic patterns in substance use treatment are associated with broader maternal and infant health outcomes.
+
+However, these datasets represent different populations and should not be directly combined at the individual level without appropriate linkage information.
+
+Any geographic comparisons would also require careful consideration of differences in reporting definitions, geographic coverage, and population denominators.
+
+## Examining Population-Based Measures
+
+The present study examined treatment admission composition rather than population prevalence.
+
+Future research could incorporate survey-based estimates from the National Survey on Drug Use and Health to examine substance use among pregnant individuals regardless of whether they entered treatment.
+
+Appropriate survey weights would need to be applied to produce representative estimates.
+
+Additionally, geographic restrictions within publicly available survey files would need to be considered before conducting state-level comparisons.
+
+Combining findings from administrative treatment records and population-based surveys may provide a more comprehensive understanding of substance use and treatment accessibility during pregnancy.
+
+## Healthcare Accessibility and Treatment Availability
+
+Future studies could examine whether geographic differences in treatment admissions are associated with the availability of substance use treatment facilities and maternal healthcare services.
+
+Potential variables include the geographic distribution of treatment facilities, availability of programs serving pregnant individuals, insurance coverage, and access to medications for opioid use disorder.
+
+Geospatial accessibility techniques could be utilized to examine distances or travel times between communities and available treatment facilities.
+
+This approach could provide additional insight into whether geographic differences in treatment admissions are associated with barriers to accessing care.
+
+## Socioeconomic and Policy Factors
+
+Additional research could incorporate socioeconomic indicators from the American Community Survey.
+
+Variables such as household income, educational attainment, employment, poverty, health insurance coverage, and housing instability could be examined alongside jurisdiction-level treatment admission patterns.
+
+State-level prenatal substance use policies could also be incorporated to evaluate whether differences in policy environments are associated with treatment admission composition or reporting patterns.
+
+These additions would provide an opportunity to investigate factors that may contribute to the geographic variation identified in this study.
+
+## Expanded Reporting Quality Sensitivity Analysis
+
+Future research should further investigate the influence of missing primary substance information on the observed national and regional trends.
+
+One possible approach would involve repeating the analysis after excluding jurisdictions with substantial percentages of unknown primary substance information.
+
+Comparisons could also be made using different minimum admission thresholds and reporting completeness requirements.
+
+These approaches would provide additional information regarding the extent to which the observed patterns depend on geographic inclusion criteria.
+
+Further investigation into the reporting practices of Arizona and Oregon would be particularly useful given their substantial contribution to unknown primary substance records during the final years of the study period.
+
+## Advanced Spatial Statistics
+
+Although this study utilized descriptive spatial techniques, future research could incorporate formal spatial statistical methods.
+
+Global Moran's I could be used to examine whether jurisdiction-level substance composition or percentage-point changes demonstrate spatial autocorrelation.
+
+Local indicators of spatial association could provide additional information regarding potential geographic clusters and spatial outliers.
+
+These analyses would require an appropriately defined spatial weights matrix, careful treatment of geographically disconnected jurisdictions, and additional consideration of differences in admission totals and reporting completeness.
+
+Longitudinal statistical models could also be developed to examine changes over time while accounting for jurisdiction-specific characteristics.
+
+These approaches would extend the present descriptive analysis by evaluating whether geographic patterns are statistically supported and identifying factors associated with observed changes.
+
+# Conclusion
+
+This research examined spatial and temporal patterns of reported substance use among pregnant individuals admitted to substance use treatment across the United States between 2015 and 2024.
+
+Using data from the Treatment Episode Data Set-Admissions and United States Census geographic boundaries, the study analyzed 196,854 recorded pregnant treatment admissions across a geographic framework consisting of 52 jurisdictions.
+
+The findings identified substantial changes in the composition of reported primary substances throughout the study period. Although opioids remained the largest overall substance category, their relative share declined between 2015 and 2024. Other stimulants and alcohol demonstrated the largest increases in relative share, while cannabis also experienced an overall decline.
+
+The spatial analysis demonstrated that these changes were not uniform across the United States. Several jurisdictions experienced changes in their leading primary substance category, while regional comparisons identified contrasting patterns within the Western United States.
+
+Sensitivity analyses demonstrated that the direction of national changes remained consistent when restricting the analysis to jurisdictions represented throughout the entire study period. However, additional reporting quality assessments identified substantial limitations associated with unknown primary substance information.
+
+Arizona and Oregon accounted for approximately 95% of national unknown primary substance records in 2024, demonstrating the importance of considering geographic differences in reporting completeness when interpreting administrative treatment data.
+
+The findings also emphasize the distinction between substance use treatment admission patterns and the prevalence of substance use during pregnancy. Although the available data provide valuable information regarding individuals entering treatment, they do not represent all pregnant individuals who may use substances or require treatment.
+
+Overall, this research demonstrates the value of integrating geocomputation with public health data analysis. Geographic visualization and spatial comparisons provided additional insight into regional variation, while reporting quality assessments helped identify limitations that may not have been apparent through national descriptive statistics alone.
+
+By examining both the observed substance use patterns and the completeness of the underlying data, this study provides a foundation for future research exploring substance use treatment accessibility, geographic disparities, and maternal and infant health outcomes.

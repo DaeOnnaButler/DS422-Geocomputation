@@ -1,0 +1,899 @@
+---
+title: "Solar Infrastructure and Median Household Income on Oʻahu"
+format:
+editor:
+---
+
+# Load Packages
+
+```{r}
+library(tidyverse)
+library(sf)
+library(here)
+library(mapview)
+library(leaflet)
+library(tidycensus)
+library(scales)
+library(units)
+library(knitr)
+```
+
+```{r}
+solar_oahu <- st_read(
+  here("data", "oahu_solar_dedup_simple.geojson")
+)
+```
+
+```{r}
+solar_oahu
+```
+
+```{r}
+names(solar_oahu)
+```
+
+```{r}
+glimpse(solar_oahu)
+```
+
+# Map the Original Solar Predictions
+
+```{r}
+mapview(
+  solar_oahu,
+  layer.name = "Solar Predictions"
+)
+```
+
+```{r}
+leaflet() |>
+  addProviderTiles(
+    providers$Esri.WorldImagery,
+    group = "Satellite"
+  ) |>
+  addPolygons(
+    data = st_transform(solar_oahu, 4326),
+    color = "red",
+    weight = 1,
+    fillColor = "yellow",
+    fillOpacity = 0.35,
+    group = "Solar Predictions"
+  ) |>
+  addLayersControl(
+    baseGroups = "Satellite",
+    overlayGroups = "Solar Predictions",
+    options = layersControlOptions(collapsed = FALSE)
+  )
+```
+
+```{r}
+solar_projected <- solar_oahu |>
+  st_transform(3759)
+```
+
+```{r}
+st_crs(solar_projected)
+```
+
+# Calculate Individual Solar Polygon Area
+
+```{r}
+solar_projected <- solar_projected |>
+  mutate(
+    solar_area_m2 = as.numeric(st_area(geometry))
+  )
+```
+
+```{r}
+solar_projected |>
+  st_drop_geometry() |>
+  select(solar_area_m2) |>
+  head()
+```
+
+# Summary Statistics for Solar Polygon Size
+
+```{r}
+summary(solar_projected$solar_area_m2)
+```
+
+```{r}
+solar_projected |>
+  st_drop_geometry() |>
+  summarise(
+    n_polygons = n(),
+    minimum_m2 = min(solar_area_m2, na.rm = TRUE),
+    q1_m2 = quantile(solar_area_m2, 0.25, na.rm = TRUE),
+    median_m2 = median(solar_area_m2, na.rm = TRUE),
+    mean_m2 = mean(solar_area_m2, na.rm = TRUE),
+    q3_m2 = quantile(solar_area_m2, 0.75, na.rm = TRUE),
+    p90_m2 = quantile(solar_area_m2, 0.90, na.rm = TRUE),
+    p95_m2 = quantile(solar_area_m2, 0.95, na.rm = TRUE),
+    p99_m2 = quantile(solar_area_m2, 0.99, na.rm = TRUE),
+    maximum_m2 = max(solar_area_m2, na.rm = TRUE)
+  ) |>
+  kable(digits = 2)
+```
+
+# Investigate the Polygon Size Distribution
+
+```{r}
+ggplot(
+  st_drop_geometry(solar_projected),
+  aes(x = solar_area_m2)
+) +
+  geom_histogram(bins = 50) +
+  labs(
+    title = "Distribution of Predicted Solar Polygon Areas",
+    x = "Solar polygon area (m²)",
+    y = "Number of polygons"
+  ) +
+  theme_minimal()
+```
+
+```{r}
+ggplot(
+  st_drop_geometry(solar_projected),
+  aes(x = solar_area_m2)
+) +
+  geom_histogram(bins = 50) +
+  scale_x_log10(labels = comma) +
+  labs(
+    title = "Distribution of Solar Polygon Areas",
+    subtitle = "Logarithmic x-axis",
+    x = "Solar polygon area (m², log scale)",
+    y = "Number of polygons"
+  ) +
+  theme_minimal()
+```
+
+```{r}
+ggplot(
+  st_drop_geometry(solar_projected),
+  aes(y = solar_area_m2)
+) +
+  geom_boxplot() +
+  scale_y_log10(labels = comma) +
+  labs(
+    title = "Solar Polygon Size Distribution",
+    y = "Solar polygon area (m², log scale)",
+    x = NULL
+  ) +
+  theme_minimal()
+```
+
+# Identify Potential Commercial-Scale Solar Polygons
+
+```{r}
+polygon_cutoffs <- quantile(
+  solar_projected$solar_area_m2,
+  probs = c(0.90, 0.95, 0.975, 0.99),
+  na.rm = TRUE
+)
+
+polygon_cutoffs
+```
+
+```{r}
+commercial_cutoff <- quantile(
+  solar_projected$solar_area_m2,
+  0.99,
+  na.rm = TRUE
+)
+
+solar_projected <- solar_projected |>
+  mutate(
+    potential_commercial =
+      solar_area_m2 > commercial_cutoff
+  )
+```
+
+```{r}
+solar_projected |>
+  st_drop_geometry() |>
+  count(potential_commercial)
+```
+
+# Map Potential Commercial-Scale Polygons
+
+```{r}
+mapview(
+  solar_projected,
+  zcol = "potential_commercial",
+  layer.name = "Potential Commercial Solar"
+)
+```
+
+```{r}
+large_solar <- solar_projected |>
+  filter(potential_commercial)
+```
+
+```{r}
+leaflet() |>
+  addProviderTiles(providers$Esri.WorldImagery) |>
+  addPolygons(
+    data = st_transform(large_solar, 4326),
+    color = "red",
+    weight = 2,
+    fillColor = "yellow",
+    fillOpacity = 0.4,
+    popup = ~paste0(
+      "Polygon area: ",
+      comma(round(solar_area_m2, 1)),
+      " m²"
+    )
+  )
+```
+
+# Investigate Polygon Proximity
+
+```{r}
+library(RANN)
+```
+
+```{r}
+solar_projected <- solar_projected |>
+  filter(!st_is_empty(geometry))
+```
+
+```{r}
+solar_centroids <- st_centroid(
+  st_geometry(solar_projected)
+)
+```
+
+```{r}
+solar_coords <- st_coordinates(solar_centroids)
+```
+
+```{r}
+solar_coords <- solar_coords[, 1:2, drop = FALSE]
+```
+
+```{r}
+valid_coords <- 
+  is.finite(solar_coords[, 1]) &
+  is.finite(solar_coords[, 2])
+```
+
+```{r}
+solar_projected <- solar_projected[valid_coords, ]
+```
+
+```{r}
+solar_coords <- solar_coords[valid_coords, , drop = FALSE]
+
+ polygon
+nearest_neighbors <- RANN::nn2(
+  data = solar_coords,
+  query = solar_coords,
+  k = 2
+)
+```
+
+```{r}
+solar_projected$nearest_solar_m <-
+  nearest_neighbors$nn.dists[, 2]
+```
+
+```{r}
+summary(solar_projected$nearest_solar_m)
+```
+
+```{r}
+ggplot(
+  st_drop_geometry(solar_projected),
+  aes(
+    x = solar_area_m2,
+    y = nearest_solar_m
+  )
+) +
+  geom_point(alpha = 0.4) +
+  scale_x_log10(labels = comma) +
+  scale_y_log10(labels = comma) +
+  labs(
+    title = "Solar Polygon Size and Nearest-Neighbor Distance",
+    x = "Solar polygon area (m²)",
+    y = "Distance to nearest solar polygon (m)"
+  ) +
+  theme_minimal()
+```
+
+# Retrieve Median Household Income for Oʻahu
+
+```{r}
+income_oahu <- get_acs(
+  geography = "tract",
+  variables = c(
+    median_income = "B19013_001"
+  ),
+  state = "HI",
+  county = "Honolulu",
+  geometry = TRUE,
+  year = 2024,
+  survey = "acs5"
+)
+```
+
+```{r}
+income_oahu
+```
+
+```{r}
+glimpse(income_oahu)
+```
+
+```{r}
+income_oahu <- income_oahu |>
+  rename(
+    median_income = estimate,
+    income_moe = moe
+  )
+```
+
+# Remove Tracts without Valid Income Estimates
+
+```{r}
+income_oahu <- income_oahu |>
+  filter(
+    !is.na(median_income),
+    median_income > 0
+  )
+```
+
+# Create a Median Household Income Map
+
+```{r}
+ggplot(income_oahu) +
+  geom_sf(
+    aes(fill = median_income),
+    color = "white",
+    linewidth = 0.15
+  ) +
+  scale_fill_viridis_c(
+    labels = dollar,
+    option = "plasma"
+  ) +
+  labs(
+    title = "Median Household Income by Census Tract",
+    subtitle = "Oʻahu, Hawaiʻi",
+    fill = "Median income"
+  ) +
+  theme_void()
+```
+
+# Interactive Median Income Map
+
+```{r}
+mapview(
+  income_oahu,
+  zcol = "median_income",
+  layer.name = "Median Household Income"
+)
+```
+
+# Prepare Census Tracts for Spatial Calculations
+
+```{r}
+income_projected <- income_oahu |>
+  st_transform(3759)
+```
+
+```{r}
+income_projected <- income_projected |>
+  mutate(
+    tract_area_m2 =
+      as.numeric(st_area(geometry))
+  )
+```
+
+# Assign Solar Polygons to Census Tracts
+
+```{r}
+solar_tract_intersection <- st_intersection(
+  solar_projected |>
+    select(
+      solar_area_m2,
+      potential_commercial
+    ),
+  income_projected |>
+    select(
+      GEOID,
+      median_income
+    )
+)
+```
+
+```{r}
+solar_tract_intersection <- solar_tract_intersection |>
+  mutate(
+    intersect_area_m2 =
+      as.numeric(st_area(geometry))
+  )
+```
+
+# Calculate Total Solar Infrastructure by Census Tract
+
+```{r}
+solar_by_tract <- solar_tract_intersection |>
+  st_drop_geometry() |>
+  group_by(GEOID) |>
+  summarise(
+    solar_area_m2 =
+      sum(intersect_area_m2, na.rm = TRUE),
+
+    solar_polygon_count = n()
+  )
+```
+
+# Join Solar Infrastructure and Median Income
+
+```{r}
+oahu_combined <- income_projected |>
+  left_join(
+    solar_by_tract,
+    by = "GEOID"
+  )
+```
+
+```{r}
+oahu_combined <- oahu_combined |>
+  mutate(
+    solar_area_m2 =
+      replace_na(solar_area_m2, 0),
+
+    solar_polygon_count =
+      replace_na(solar_polygon_count, 0)
+  )
+```
+
+```{r}
+oahu_combined
+```
+
+# Map Solar Infrastructure by Census Tract
+
+```{r}
+ggplot(oahu_combined) +
+  geom_sf(
+    aes(fill = solar_area_m2),
+    color = "white",
+    linewidth = 0.15
+  ) +
+  scale_fill_viridis_c(
+    labels = comma,
+    option = "magma"
+  ) +
+  labs(
+    title = "Predicted Solar Infrastructure by Census Tract",
+    subtitle = "Total predicted solar polygon area",
+    fill = "Solar area (m²)"
+  ) +
+  theme_void()
+```
+
+# Normalize Solar Infrastructure
+
+```{r}
+oahu_combined <- oahu_combined |>
+  mutate(
+    solar_fraction =
+      solar_area_m2 / tract_area_m2,
+
+    solar_percent =
+      solar_fraction * 100
+  )
+```
+
+```{r}
+summary(oahu_combined$solar_percent)
+```
+
+# Map Normalized Solar Coverage
+
+```{r}
+ggplot(oahu_combined) +
+  geom_sf(
+    aes(fill = solar_percent),
+    color = "white",
+    linewidth = 0.15
+  ) +
+  scale_fill_viridis_c(
+    labels = label_number(
+      accuracy = 0.01,
+      suffix = "%"
+    ),
+    option = "viridis"
+  ) +
+  labs(
+    title = "Normalized Solar Infrastructure by Census Tract",
+    subtitle = "Percentage of census tract area covered by predicted solar",
+    fill = "Solar coverage"
+  ) +
+  theme_void()
+```
+
+# Remove Potential Commercial-Scale Polygons
+
+```{r}
+solar_residential <- solar_projected |>
+  filter(
+    solar_area_m2 <= commercial_cutoff
+  )
+```
+
+```{r}
+tibble(
+  dataset = c(
+    "All predicted solar",
+    "Commercial-size polygons removed"
+  ),
+  polygons = c(
+    nrow(solar_projected),
+    nrow(solar_residential)
+  )
+)
+```
+
+```{r}
+tibble(
+  dataset = c(
+    "All solar polygons",
+    "Filtered solar polygons"
+  ),
+  total_area_m2 = c(
+    sum(
+      solar_projected$solar_area_m2,
+      na.rm = TRUE
+    ),
+    sum(
+      solar_residential$solar_area_m2,
+      na.rm = TRUE
+    )
+  )
+) |>
+  mutate(
+    total_area_m2 =
+      comma(total_area_m2)
+  )
+```
+
+# Calculate Filtered Solar Area by Census Tract
+
+```{r}
+residential_intersection <- st_intersection(
+  solar_residential |>
+    select(solar_area_m2),
+  income_projected |>
+    select(GEOID)
+)
+```
+
+```{r}
+residential_intersection <- residential_intersection |>
+  mutate(
+    intersect_area_m2 =
+      as.numeric(st_area(geometry))
+  )
+```
+
+```{r}
+residential_by_tract <- residential_intersection |>
+  st_drop_geometry() |>
+  group_by(GEOID) |>
+  summarise(
+    residential_solar_m2 =
+      sum(intersect_area_m2, na.rm = TRUE),
+
+    residential_polygon_count = n()
+  )
+```
+
+```{r}
+oahu_combined <- oahu_combined |>
+  left_join(
+    residential_by_tract,
+    by = "GEOID"
+  ) |>
+  mutate(
+    residential_solar_m2 =
+      replace_na(
+        residential_solar_m2,
+        0
+      ),
+
+    residential_polygon_count =
+      replace_na(
+        residential_polygon_count,
+        0
+      ),
+
+    residential_solar_percent =
+      residential_solar_m2 /
+      tract_area_m2 *
+      100
+  )
+```
+
+# Map Residential-Scale Solar Infrastructure
+
+```{r}
+ggplot(oahu_combined) +
+  geom_sf(
+    aes(fill = residential_solar_m2),
+    color = "white",
+    linewidth = 0.15
+  ) +
+  scale_fill_viridis_c(
+    labels = comma,
+    option = "magma"
+  ) +
+  labs(
+    title = "Solar Infrastructure after Removing Large Polygons",
+    subtitle = "Potential commercial-scale polygons excluded",
+    fill = "Solar area (m²)"
+  ) +
+  theme_void()
+```
+
+# Scatter Plot: Median Income vs. Total Solar Area
+
+```{r}
+ggplot(
+  st_drop_geometry(oahu_combined),
+  aes(
+    x = median_income,
+    y = solar_area_m2
+  )
+) +
+  geom_point(
+    alpha = 0.65
+  ) +
+  geom_smooth(
+    method = "lm",
+    se = TRUE
+  ) +
+  scale_x_continuous(
+    labels = dollar
+  ) +
+  scale_y_continuous(
+    labels = comma
+  ) +
+  labs(
+    title = "Median Household Income and Solar Infrastructure",
+    subtitle = "Each point represents one census tract",
+    x = "Median household income",
+    y = "Predicted solar infrastructure (m²)"
+  ) +
+  theme_minimal()
+```
+
+# Scatter Plot with Commercial-Size Polygons Removed
+
+```{r}
+ggplot(
+  st_drop_geometry(oahu_combined),
+  aes(
+    x = median_income,
+    y = residential_solar_m2
+  )
+) +
+  geom_point(
+    alpha = 0.65
+  ) +
+  geom_smooth(
+    method = "lm",
+    se = TRUE
+  ) +
+  scale_x_continuous(
+    labels = dollar
+  ) +
+  scale_y_continuous(
+    labels = comma
+  ) +
+  labs(
+    title = "Median Household Income and Residential-Scale Solar",
+    subtitle = "Potential commercial-scale solar polygons removed",
+    x = "Median household income",
+    y = "Filtered solar infrastructure (m²)"
+  ) +
+  theme_minimal()
+```
+
+# Scatter Plot Using Normalized Solar Coverage
+
+```{r}
+ggplot(
+  st_drop_geometry(oahu_combined),
+  aes(
+    x = median_income,
+    y = residential_solar_percent
+  )
+) +
+  geom_point(
+    alpha = 0.65
+  ) +
+  geom_smooth(
+    method = "lm",
+    se = TRUE
+  ) +
+  scale_x_continuous(
+    labels = dollar
+  ) +
+  labs(
+    title = "Income and Normalized Residential Solar Coverage",
+    subtitle = "Solar area divided by census tract land area",
+    x = "Median household income",
+    y = "Solar coverage (%)"
+  ) +
+  theme_minimal()
+```
+
+# Pearson Correlation: Income and Total Solar Area
+
+```{r}
+cor_total <- cor.test(
+  oahu_combined$median_income,
+  oahu_combined$solar_area_m2,
+  method = "pearson"
+)
+
+cor_total
+```
+
+```{r}
+cor_total$estimate
+```
+
+```{r}
+cor_total$p.value
+```
+
+# Pearson Correlation after Removing Large Polygons
+
+```{r}
+cor_filtered <- cor.test(
+  oahu_combined$median_income,
+  oahu_combined$residential_solar_m2,
+  method = "pearson"
+)
+
+cor_filtered
+```
+
+# Correlation Using Normalized Solar Coverage
+
+```{r}
+cor_normalized <- cor.test(
+  oahu_combined$median_income,
+  oahu_combined$residential_solar_percent,
+  method = "pearson"
+)
+
+cor_normalized
+```
+
+# Compare Correlation Results
+
+```{r}
+correlation_results <- tibble(
+  analysis = c(
+    "Total solar area",
+    "Large polygons removed",
+    "Filtered and normalized solar"
+  ),
+
+  correlation = c(
+    unname(cor_total$estimate),
+    unname(cor_filtered$estimate),
+    unname(cor_normalized$estimate)
+  ),
+
+  p_value = c(
+    cor_total$p.value,
+    cor_filtered$p.value,
+    cor_normalized$p.value
+  )
+)
+
+correlation_results |>
+  mutate(
+    correlation = round(correlation, 3),
+    p_value = signif(p_value, 4)
+  ) |>
+  kable()
+```
+
+# Summary Statistics by Census Tract
+
+```{r}
+oahu_combined |>
+  st_drop_geometry() |>
+  summarise(
+    number_of_tracts = n(),
+
+    median_income_mean =
+      mean(
+        median_income,
+        na.rm = TRUE
+      ),
+
+    median_income_median =
+      median(
+        median_income,
+        na.rm = TRUE
+      ),
+
+    mean_solar_m2 =
+      mean(
+        solar_area_m2,
+        na.rm = TRUE
+      ),
+
+    median_solar_m2 =
+      median(
+        solar_area_m2,
+        na.rm = TRUE
+      ),
+
+    mean_filtered_solar_m2 =
+      mean(
+        residential_solar_m2,
+        na.rm = TRUE
+      ),
+
+    median_filtered_solar_m2 =
+      median(
+        residential_solar_m2,
+        na.rm = TRUE
+      ),
+
+    mean_solar_percent =
+      mean(
+        residential_solar_percent,
+        na.rm = TRUE
+      )
+  ) |>
+  kable(digits = 2)
+```
+
+# Save the Final Spatial Dataset
+
+```{r}
+st_write(
+  oahu_combined,
+  here(
+    "data",
+    "oahu_income_solar_combined.geojson"
+  ),
+  delete_dsn = TRUE
+)
+```
+
+# Save a Non-Spatial CSV
+
+```{r}
+oahu_combined |>
+  st_drop_geometry() |>
+  write_csv(
+    here(
+      "data",
+      "oahu_income_solar_results.csv"
+    )
+  )
+```
+
+## Methods
+
+This paper investigated the association between median household income and predicted solar infrastructure within census tracts on Oʻahu. First I took the given solar prediction GeoJSON and brought it into R. I mapped the polygons to look at where solar was being predicted around the island. I also plotted the predictions on top of satellite images to compare. There were 88,663 predicted solar polygons in the original data.
+
+I changed the spatial data to a projected coordinate system in order to better calculate the areas and distances of the polygons. By changing to the projected CRS (EPSG: 3759) the polygons will calculate in terms of US survey feet. So although we will label our variables as \_m2 they are actually based on feet. I calculated the area of each polygon and found summary statistics, created histograms and boxplots. I noticed there were some extremely large solar polygons compared to most others. I used the 99th percentile value to find possible commercial solar installations. I found nearest neighbors between solar polygons to see if commercial solar was grouped together as multiple smaller solar predictions or if it appeared as one giant polygon.
+
+I used median household income from the American Community Survey 2020-2024 at the census tract scale. I joined the predicted solar polygons to the census tracts and found the amount of solar infrastructure within each census tract. Since census tracts can vary in size I divided solar infrastructure by the area of the census tract. Scatterplots and Pearson's Correlation Test were used to find any associations between income and solar infrastructure.
+
+## Results
+
+There was a large variation in the size of solar polygons. They were skewed to the right. The median polygon area was 269.6. The mean was 604.5 and the max was 745,194.9 in projected area. Using the 99th percentile we found that any solar prediction over 6,788.57 in projected area could be considered a commercial installation. Since the projected CRS is using US survey feet we can assume that the area we calculated is not accurate to meters squared. We found that the median nearest neighbor between a solar polygon and another predicted solar polygon was 49.77 in projected distance. We can say that there are instances of solar appearing in clusters of multiple predicted solar polygons.
+
+There is a slight positive correlation between income and solar infrastructure when all predicted solar polygons are included. With r = .193 and p = .00058. When we filter out our possible commercial installations there is a positive correlation with r = .308 and p \< .001. But when we normalize solar by census tract size we see almost no correlation. r = .082 and p = .147. So there is an association between income and amount of solar infrastructure in a census tract. But when we factor in the size of the census tract we don't see an association between income and amount of solar infrastructure in a census tract.

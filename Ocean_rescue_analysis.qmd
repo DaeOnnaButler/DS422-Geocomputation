@@ -10,8 +10,10 @@ Ocean rescue accessibility is an important part of emergency preparedness on Oʻ
 This project examines three types of coastal emergency accessibility:
 
 1.  Swimming and shoreline rescue access
+
 2.  Lifeguard response
-3.  Coast Guard marine response
+
+    Coast Guard marine response
 
 # Research Question
 
