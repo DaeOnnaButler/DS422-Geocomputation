@@ -14,7 +14,7 @@ format:
     code-fold: true
     code-summary: "Show R Code"
     code-tools: true
-    embed-resources: false
+    embed-resources: true
     fig-width: 10
     fig-height: 6
     fig-align: center
