@@ -1,4 +1,6 @@
 ---
+bibliography: final_project/references.bib
+link-citations: true
 title: "Spatial and Temporal Patterns of Substance Use Among Pregnant Treatment Admissions in the United States"
 subtitle: "A Geospatial Analysis of Treatment Admissions from 2015–2024"
 author: "Dae'Onna Butler"
@@ -14,7 +16,7 @@ format:
     code-fold: true
     code-summary: "Show R Code"
     code-tools: true
-    embed-resources: true
+    embed-resources: false
     fig-width: 10
     fig-height: 6
     fig-align: center
@@ -3631,7 +3633,7 @@ Despite maintaining this position, the relative share of opioids declined by app
 
 These findings suggest that the composition of substance use treatment admissions among pregnant individuals has shifted over time. Although opioids continue to represent a substantial portion of treatment admissions, the increasing representation of other substances demonstrates the importance of considering a broader range of substance-related treatment needs.
 
-Previous research has also identified changes in the substances associated with treatment admissions during pregnancy. [Jones et al. (2024)](https://pubmed.ncbi.nlm.nih.gov/39151797/) examined TEDS-A records between 1995 and 2021 and identified long-term increases in the representation of methamphetamine and opioids among pregnant treatment admissions.
+Previous research has also identified changes in the substances associated with treatment admissions during pregnancy. @jones2024 examined TEDS-A records between 1995 and 2021 and identified long-term increases in the representation of methamphetamine and opioids among pregnant treatment admissions.
 
 The increasing representation of other stimulants observed in the present study is consistent with the broader concerns regarding methamphetamine-related treatment needs identified in previous research.
 
@@ -3657,7 +3659,7 @@ These contrasting patterns remained present when restricting the analysis to jur
 
 The persistence of these differences suggests that geographic reporting availability alone does not fully explain the observed regional patterns. However, substantial differences in substance reporting completeness, particularly within Arizona and Oregon, limit the conclusions that can be drawn.
 
-Previous research examining [state-level prenatal substance use policies and treatment admissions](https://pubmed.ncbi.nlm.nih.gov/30472535/) identified associations between different policy approaches and the representation of pregnant individuals within substance use treatment facilities.
+Previous research examining state-level prenatal substance use policies and treatment admissions [@kozhimannil2019] identified associations between different policy approaches and the representation of pregnant individuals within substance use treatment facilities.
 
 This research provides important context for interpreting geographic variation because treatment admissions may be influenced by state policies and referral pathways in addition to underlying substance use behaviors.
 
@@ -3669,13 +3671,13 @@ Cannabis experienced an overall decline of approximately 4.8 percentage points i
 
 Despite this national decline, the jurisdiction-level analysis identified increases in cannabis representation in several geographic areas.
 
-Previous research examining [trends in cannabis use disorder admissions among pregnant women](https://pubmed.ncbi.nlm.nih.gov/39716832/) identified fluctuations in treatment admissions between 2000 and 2021, including a decline following a peak in 2018.
+Previous research examining trends in cannabis use disorder admissions among pregnant women [@mejia2025] identified fluctuations in treatment admissions between 2000 and 2021, including a decline following a peak in 2018.
 
 Although the classification of cannabis-related admissions differs between the two studies, these findings provide additional context for understanding the temporal variation observed in the present analysis.
 
 Alcohol demonstrated a different pattern, increasing by approximately 6.18 percentage points nationally. Increases in its relative share were also observed across 30 comparable jurisdictions.
 
-Research examining [pregnancy-specific alcohol policies and substance use treatment admissions](https://pubmed.ncbi.nlm.nih.gov/37623929/) identified relationships between certain policy approaches and the number of alcohol-related treatment admissions among pregnant individuals.
+Research examining pregnancy-specific alcohol policies and substance use treatment admissions [@berglas2023] identified relationships between certain policy approaches and the number of alcohol-related treatment admissions among pregnant individuals.
 
 These findings emphasize that changes in treatment admission patterns may reflect differences in treatment referral and policy environments rather than changes in substance use prevalence alone.
 
@@ -3723,7 +3725,7 @@ The changing composition of primary substances suggests that treatment programs 
 
 The geographic variation observed throughout the study also demonstrates that treatment needs may differ across states and regions.
 
-Previous research examining [geographic disparities in pharmacotherapy among pregnant individuals receiving opioid use disorder treatment](https://pubmed.ncbi.nlm.nih.gov/29706175/) identified regional differences in the receipt of treatment medications.
+Previous research examining geographic disparities in pharmacotherapy among pregnant individuals receiving opioid use disorder treatment [@short2018] identified regional differences in the receipt of treatment medications.
 
 These findings provide additional context for understanding why geographic differences in treatment admissions may be important beyond the distribution of individual substances.
 
@@ -3844,3 +3846,55 @@ The findings also emphasize the distinction between substance use treatment admi
 Overall, this research demonstrates the value of integrating geocomputation with public health data analysis. Geographic visualization and spatial comparisons provided additional insight into regional variation, while reporting quality assessments helped identify limitations that may not have been apparent through national descriptive statistics alone.
 
 By examining both the observed substance use patterns and the completeness of the underlying data, this study provides a foundation for future research exploring substance use treatment accessibility, geographic disparities, and maternal and infant health outcomes.
+
+qmd_path <- "DS_422_Final.qmd"
+
+# Create a backup outside the repository
+backup_path <- tempfile(fileext = ".qmd")
+
+stopifnot(
+  file.copy(qmd_path, backup_path)
+)
+
+qmd <- readLines(qmd_path, warn = FALSE)
+
+# Replace existing literature hyperlinks
+replacements <- c(
+  "[Jones et al. (2024)](https://pubmed.ncbi.nlm.nih.gov/39151797/)" =
+    "@jones2024",
+
+  "[state-level prenatal substance use policies and treatment admissions](https://pubmed.ncbi.nlm.nih.gov/30472535/)" =
+    "state-level prenatal substance use policies and treatment admissions [@kozhimannil2019]",
+
+  "[trends in cannabis use disorder admissions among pregnant women](https://pubmed.ncbi.nlm.nih.gov/39716832/)" =
+    "trends in cannabis use disorder admissions among pregnant women [@mejia2025]",
+
+  "[pregnancy-specific alcohol policies and substance use treatment admissions](https://pubmed.ncbi.nlm.nih.gov/37623929/)" =
+    "pregnancy-specific alcohol policies and substance use treatment admissions [@berglas2023]",
+
+  "[geographic disparities in pharmacotherapy among pregnant individuals receiving opioid use disorder treatment](https://pubmed.ncbi.nlm.nih.gov/29706175/)" =
+    "geographic disparities in pharmacotherapy among pregnant individuals receiving opioid use disorder treatment [@short2018]"
+)
+
+for (old in names(replacements)) {
+  qmd <- gsub(
+    old,
+    replacements[[old]],
+    qmd,
+    fixed = TRUE
+  )
+}
+
+# Save updated document
+writeLines(qmd, qmd_path)
+
+# Verify updated citations
+cat(
+  grep("@", qmd, value = TRUE, fixed = TRUE),
+  sep = "\n\n"
+)
+
+# References {.unnumbered}
+
+::: {#refs}
+:::
